@@ -1,0 +1,91 @@
+/**
+ * Git section: one of the two `sidebar.content` contributions added in P05.
+ *
+ * The data layer owns fetching and keeps the last good summary on failure; this
+ * component only subscribes and formats. Shape:
+ *
+ *  - a header row carrying the branch, the changed-file count and the add and
+ *    delete totals (numeric cells never shrink, the branch truncates first)
+ *  - one quiet `clean` row when the tree has no changes
+ *  - a distinct muted `! <message>` row when `state.errors.git` is set, so a
+ *    failed fetch can never read as a clean tree
+ *
+ * Subscription shape matches the subagent and footer sections: seed a signal
+ * from `getState()`, subscribe once in an effect, dispose with `onCleanup`, and
+ * call `refresh()` once per store — never per render.
+ */
+
+import { createEffect, createSignal, onCleanup } from "solid-js"
+
+import type { SidebarData, SidebarState } from "../data/index.ts"
+import { renderColumns } from "../derive/columns.ts"
+import { truncate } from "../derive/text.ts"
+
+export type GitSectionProps = {
+  readonly store: SidebarData
+  readonly width: () => number
+}
+
+/** Muted foreground used for the header, the clean row and the error row. */
+const MUTED = "#8b8b8b"
+
+/** Unicode minus, matching the footer and the diff section. */
+const MINUS = "−"
+
+/** Section label; also the fixed leading cell of a detailed header row. */
+const LABEL = "git "
+
+export function GitSection(props: GitSectionProps) {
+  const [state, setState] = createSignal<SidebarState>(props.store.getState())
+
+  createEffect(() => {
+    const store = props.store
+    // `subscribe` does not replay, so read the snapshot on (re)subscription.
+    setState(store.getState())
+    const off = store.subscribe((next) => setState(next))
+    onCleanup(off)
+    // Once per store, coalesced with the other sections by the data layer.
+    void store.refresh()
+  })
+
+  const columns = () => {
+    const value = props.width()
+    return Number.isFinite(value) ? Math.max(0, Math.floor(value)) : 0
+  }
+
+  const summary = () => state().git
+  const error = () => state().errors.git
+
+  /**
+   * One header row. A dirty tree shows the changed-file count and the add and
+   * delete totals; a clean tree (or one whose fetch failed) shows the branch
+   * alone, because the state row below carries the verdict.
+   */
+  const header = () => {
+    const git = summary()
+    if (error() !== undefined || git.changed === 0) {
+      return truncate(`${LABEL}${git.branch}`, columns())
+    }
+    const files = git.changed === 1 ? "file" : "files"
+    return renderColumns(
+      {
+        prefix: LABEL,
+        path: `${git.branch} · ${git.changed} ${files}`,
+        numerics: [`+${git.additions}`, `${MINUS}${git.deletions}`],
+      },
+      columns(),
+    )
+  }
+
+  return (
+    <box>
+      <text fg={MUTED}>{header()}</text>
+      {error() !== undefined ? (
+        <text fg={MUTED}>{truncate(`! ${error()}`, columns())}</text>
+      ) : null}
+      {error() === undefined && summary().changed === 0 ? (
+        <text fg={MUTED}>{truncate("clean", columns())}</text>
+      ) : null}
+    </box>
+  )
+}

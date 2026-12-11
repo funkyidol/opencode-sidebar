@@ -169,7 +169,7 @@ phases:
   - id: P05
     name: Git and diff sections with width budget
     depends_on: [P04]
-    phase_base: null
+    phase_base: 9ade73a47e3ee03a75b49b0ce21c1836dcfad679
     scope:
       - src/sections/git.tsx
       - src/sections/diff.tsx
@@ -200,7 +200,7 @@ phases:
         cwd: /Users/kshitij/git/opencode-sidebar
         timeout_s: 600
         required: true
-    status: pending
+    status: verified
   - id: P06
     name: Live integration, isolation and performance guard
     depends_on: [P05]
@@ -368,7 +368,8 @@ Ship `opencode-sidebar`, a TUI-only OpenCode plugin in this repo, that appends t
 
 ### P05
 
-- Not started.
+- 2026-12-11: verified, 3/3 checks (typecheck, 155 unit tests, smoke with all four sections). `columns.ts` owns the row budget (path shrinks first, numerics protected) with tests at 24/40/60/120 columns; git and diff sections have clean, empty, overflow and error states.
+- Render-path review (changes requested) found live-only defects that the unit tests structurally cannot see: the budget used the terminal width instead of the sidebar band, the per-session store map never evicted (listeners and 15s timers accumulate per session switch), teardown could be followed by a render that recreates an undisposed store, the marker wrote into the project on live runs, and subagent rows bypassed the width budget. Rework is folded into P06 with an amended scope, because P06 already owns isolation and the marker instrumentation.
 
 ### P06
 

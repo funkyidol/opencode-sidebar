@@ -1,13 +1,14 @@
 /**
  * OpenCode sidebar plugin.
  *
- * Replaces the P01 spike with the real shell: one data store per routed session,
- * a single ordered registration table, and the first two contributions —
- * `subagents` on `sidebar.content` and `footer` on `sidebar.footer`.
+ * The real shell: one data store per routed session, a single ordered
+ * registration table, and four contributions — `subagents`, `git` and `diff` on
+ * `sidebar.content`, plus `footer` on `sidebar.footer`.
  *
  * Registration table (`SECTIONS`):
  *  - order is stable and is the order the marker records
- *  - `enabled` is the only toggle rule, so P05's git and diff sections reuse it
+ *    (`subagents,footer,git,diff`)
+ *  - `enabled` is the only toggle rule (one field per section)
  *  - one append per section, one kept unregister function per append
  *
  * Data: `createSidebarData` is built lazily per `sessionID`, because the slot
@@ -34,7 +35,9 @@ import {
   type SidebarDeps,
 } from "./data/index.ts"
 import { parseOptions, type SidebarOptions } from "./derive/options.ts"
+import { DiffSection } from "./sections/diff.tsx"
 import { FooterSection } from "./sections/footer.tsx"
+import { GitSection } from "./sections/git.tsx"
 import { SubagentsSection } from "./sections/subagents.tsx"
 
 /** Stable plugin id; the live config and the smoke harness rely on it. */
@@ -76,11 +79,12 @@ type SectionSpec = {
 }
 
 /**
- * Registration order is the marker order.
+ * Registration order is the marker order: `subagents`, `footer`, `git`, `diff`.
  *
  * The footer is always registered (it summarises whichever sections are on),
- * and it sits before the P05 git and diff sections so the combined expectation
- * stays `subagents,footer,git,diff`. P05 appends its specs here, after footer.
+ * and it sits before the git and diff sections added in P05, so the combined
+ * expectation stays `subagents,footer,git,diff`. Content order is therefore
+ * subagents, git, diff, with the footer completing the sidebar band.
  */
 const SECTIONS: readonly SectionSpec[] = [
   {
@@ -101,6 +105,24 @@ const SECTIONS: readonly SectionSpec[] = [
     enabled: () => true,
     render: ({ store, width }) => (
       <FooterSection store={store} width={width} />
+    ),
+  },
+  {
+    id: "git",
+    slot: "sidebar.content",
+    enabled: (options) => options.git,
+    render: ({ store, width }) => <GitSection store={store} width={width} />,
+  },
+  {
+    id: "diff",
+    slot: "sidebar.content",
+    enabled: (options) => options.diff,
+    render: ({ store, options, width }) => (
+      <DiffSection
+        store={store}
+        maxRows={options.maxDiffFiles}
+        width={width}
+      />
     ),
   },
 ]

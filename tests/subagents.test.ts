@@ -1,7 +1,7 @@
 import assert from "node:assert/strict"
 import { describe, test } from "node:test"
 
-import { buildSubagentRows } from "../src/derive/subagents.ts"
+import { buildSubagentRows, collapseIdle, groupOf } from "../src/derive/subagents.ts"
 
 const wide = { max: 50 }
 
@@ -14,7 +14,7 @@ describe("buildSubagentRows", () => {
     })
   })
 
-  test("puts parents before children and sorts siblings by start time", () => {
+  test("puts parents before children and keeps sibling start order", () => {
     const { rows } = buildSubagentRows(
       [
         { id: "root-b", startedAt: 200 },
@@ -28,13 +28,17 @@ describe("buildSubagentRows", () => {
     assert.deepEqual(
       rows.map((row) => [row.id, row.depth]),
       [
+        ["root-b", 0],
         ["root-a", 0],
         ["child-a", 1],
         ["grandchild", 2],
         ["child-b", 1],
-        ["root-b", 0],
       ],
     )
+    // Every child still follows its parent.
+    const index = new Map(rows.map((row, position) => [row.id, position]))
+    assert.ok((index.get("root-a") ?? 0) < (index.get("child-a") ?? 0))
+    assert.ok((index.get("child-a") ?? 0) < (index.get("grandchild") ?? 0))
   })
 
   test("breaks start-time ties by id and puts missing start times last", () => {
@@ -49,7 +53,7 @@ describe("buildSubagentRows", () => {
     )
     assert.deepEqual(
       rows.map((row) => row.id),
-      ["a-tie", "b-tie", "later", "z-missing"],
+      ["later", "a-tie", "b-tie", "z-missing"],
     )
   })
 
@@ -64,8 +68,8 @@ describe("buildSubagentRows", () => {
     assert.deepEqual(
       rows.map((row) => [row.id, row.depth]),
       [
-        ["orphan", 0],
         ["root", 0],
+        ["orphan", 0],
       ],
     )
   })
@@ -145,6 +149,7 @@ describe("buildSubagentRows", () => {
       "agent",
       "cost",
       "depth",
+      "group",
       "id",
       "running",
       "status",
@@ -163,7 +168,7 @@ describe("buildSubagentRows", () => {
     const { rows, hiddenCount } = buildSubagentRows(inputs, { max: 2 })
     assert.deepEqual(
       rows.map((row) => row.id),
-      ["a", "b"],
+      ["e", "d"],
     )
     assert.equal(hiddenCount, 3)
   })
@@ -275,5 +280,212 @@ describe("buildSubagentRows", () => {
       inputs.map((node) => node.id),
       ["b", "a"],
     )
+  })
+})
+
+describe("groupOf", () => {
+  test("maps the job and derived statuses onto the three groups", () => {
+    assert.equal(groupOf("running"), "active")
+    assert.equal(groupOf("error"), "failed")
+    assert.equal(groupOf("cancelled"), "failed")
+    assert.equal(groupOf("failed"), "failed")
+  })
+
+  test("treats everything else, including unknown values, as idle", () => {
+    for (const status of ["idle", "pending", "completed", "", "mystery", undefined]) {
+      assert.equal(groupOf(status), "idle")
+    }
+    assert.equal(groupOf("RUNNING"), "idle")
+  })
+})
+
+describe("subagent grouping and ordering", () => {
+  test("sorts active first, then failed, then idle, newest start first", () => {
+    const { rows } = buildSubagentRows(
+      [
+        { id: "idle-new", status: "completed", startedAt: 900 },
+        { id: "active-old", status: "running", startedAt: 100 },
+        { id: "failed-mid", status: "error", startedAt: 500 },
+        { id: "idle-old", status: "idle", startedAt: 50 },
+        { id: "active-new", status: "running", startedAt: 800 },
+        { id: "failed-new", status: "cancelled", startedAt: 700 },
+      ],
+      wide,
+    )
+    assert.deepEqual(
+      rows.map((row) => row.id),
+      [
+        "active-new",
+        "active-old",
+        "failed-new",
+        "failed-mid",
+        "idle-new",
+        "idle-old",
+      ],
+    )
+    assert.deepEqual(
+      rows.map((row) => row.group),
+      ["active", "active", "failed", "failed", "idle", "idle"],
+    )
+  })
+
+  test("rows carry a group and a status label for job statuses", () => {
+    const { rows } = buildSubagentRows(
+      [
+        { id: "r", status: "running" },
+        { id: "e", status: "error" },
+        { id: "c", status: "completed" },
+        { id: "x", status: "cancelled" },
+        { id: "u", status: "mystery" },
+      ],
+      wide,
+    )
+    const byId = Object.fromEntries(rows.map((row) => [row.id, row]))
+    assert.deepEqual(
+      [byId.r?.group, byId.r?.status, byId.r?.running],
+      ["active", "run", true],
+    )
+    assert.deepEqual([byId.e?.group, byId.e?.status], ["failed", "err"])
+    assert.deepEqual([byId.c?.group, byId.c?.status], ["idle", "done"])
+    assert.deepEqual([byId.x?.group, byId.x?.status], ["failed", "err"])
+    assert.deepEqual([byId.u?.group, byId.u?.status], ["idle", "–"])
+  })
+
+  test("missing start times sort last inside a group", () => {
+    const { rows } = buildSubagentRows(
+      [
+        { id: "active-missing", status: "running" },
+        { id: "active-dated", status: "running", startedAt: 5 },
+        { id: "idle-missing" },
+        { id: "idle-dated", status: "completed", startedAt: 6 },
+      ],
+      wide,
+    )
+    assert.deepEqual(
+      rows.map((row) => row.id),
+      ["active-dated", "active-missing", "idle-dated", "idle-missing"],
+    )
+  })
+
+  test("is stable across identical inputs and independent of input order", () => {
+    const inputs = [
+      { id: "b", status: "running", startedAt: 10 },
+      { id: "a", status: "running", startedAt: 10 },
+      { id: "c", status: "idle" },
+      { id: "d", status: "error", startedAt: 20 },
+    ]
+    const first = buildSubagentRows(inputs, wide)
+    const second = buildSubagentRows(inputs, wide)
+    assert.deepEqual(first, second)
+    const reversed = buildSubagentRows([...inputs].reverse(), wide)
+    assert.deepEqual(reversed.rows, first.rows)
+    assert.equal(reversed.hiddenCount, first.hiddenCount)
+  })
+})
+
+describe("collapseIdle", () => {
+  test("keeps active and failed rows and hides every idle row", () => {
+    const { rows } = buildSubagentRows(
+      [
+        { id: "active", status: "running", startedAt: 30 },
+        { id: "failed", status: "error", startedAt: 20 },
+        { id: "idle-b", status: "completed", startedAt: 10 },
+        { id: "idle-a", status: "idle", startedAt: 5 },
+      ],
+      wide,
+    )
+    const collapsed = collapseIdle(rows, 8)
+    assert.deepEqual(
+      collapsed.rows.map((row) => row.id),
+      ["active", "failed"],
+    )
+    assert.equal(collapsed.hiddenIdle, 2)
+  })
+
+  test("lists idle rows up to the remaining space when nothing is active", () => {
+    const { rows } = buildSubagentRows(
+      [
+        { id: "failed", status: "error", startedAt: 10 },
+        { id: "i20", status: "completed", startedAt: 20 },
+        { id: "i30", status: "completed", startedAt: 30 },
+        { id: "i40", status: "completed", startedAt: 40 },
+        { id: "i50", status: "completed", startedAt: 50 },
+      ],
+      wide,
+    )
+    const collapsed = collapseIdle(rows, 3)
+    assert.deepEqual(
+      collapsed.rows.map((row) => row.id),
+      ["failed", "i50", "i40"],
+    )
+    assert.equal(collapsed.hiddenIdle, 2)
+  })
+
+  test("never collapses a failed row, even past the limit", () => {
+    const { rows } = buildSubagentRows(
+      [
+        { id: "active", status: "running", startedAt: 1 },
+        { id: "f1", status: "error", startedAt: 2 },
+        { id: "f2", status: "cancelled", startedAt: 3 },
+        { id: "idle", status: "idle", startedAt: 4 },
+      ],
+      wide,
+    )
+    const collapsed = collapseIdle(rows, 1)
+    assert.deepEqual(
+      collapsed.rows.map((row) => row.id),
+      ["active", "f2", "f1"],
+    )
+    assert.equal(collapsed.hiddenIdle, 1)
+  })
+
+  test("a zero limit with no active row keeps only failures", () => {
+    const { rows } = buildSubagentRows(
+      [
+        { id: "idle", status: "completed" },
+        { id: "failed", status: "error" },
+      ],
+      wide,
+    )
+    const collapsed = collapseIdle(rows, 0)
+    assert.deepEqual(
+      collapsed.rows.map((row) => row.id),
+      ["failed"],
+    )
+    assert.equal(collapsed.hiddenIdle, 1)
+    assert.deepEqual(collapseIdle([], 5), { rows: [], hiddenIdle: 0 })
+  })
+
+  test("does not mutate its input and is deterministic", () => {
+    const { rows } = buildSubagentRows(
+      [
+        { id: "a", status: "idle", startedAt: 1 },
+        { id: "b", status: "error", startedAt: 2 },
+        { id: "c", status: "idle", startedAt: 3 },
+      ],
+      wide,
+    )
+    const before = rows.map((row) => row.id)
+    const first = collapseIdle(rows, 2)
+    const second = collapseIdle(rows, 2)
+    assert.deepEqual(first, second)
+    assert.deepEqual(
+      rows.map((row) => row.id),
+      before,
+    )
+    assert.equal(rows.length, 3)
+  })
+
+  test("tolerates rows built before the group field existed", () => {
+    const legacy = [
+      { id: "live", depth: 0, title: "live", agent: "–", cost: "–", status: "run", running: true },
+      { id: "old", depth: 0, title: "old", agent: "–", cost: "–", status: "idle", running: false },
+    ]
+    const collapsed = collapseIdle(legacy as never, 8)
+    assert.deepEqual(
+      collapsed.rows.map((row) => row.id),
+      ["live"],
+    )
+    assert.equal(collapsed.hiddenIdle, 1)
   })
 })

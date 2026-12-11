@@ -5,7 +5,7 @@ status: approved
 profile: standard
 research: [docs/research/sidebar-subagent-status.md]
 created: "2026-12-11"
-base_revision: 28d1b6d
+base_revision: 64abdf0
 preexisting_dirty: []
 git:
   checkpoints: phase
@@ -43,7 +43,7 @@ phases:
         cwd: /Users/kshitij/git/opencode-sidebar
         timeout_s: 300
         required: true
-    status: pending
+    status: verified
   - id: P02
     name: Jobs and message wiring with fallback
     depends_on: [P01]
@@ -199,7 +199,7 @@ Turn the subagent section from a flat list into a live view: active subagents at
 
 ### P01
 
-- Not started.
+- 2026-12-11: verified, 2/2 checks (typecheck, 208 tests). `groupOf` (running active, error/cancelled failed, everything else idle), group-then-start-desc ordering on roots, `collapseIdle` that never hides a failed row, `buildActionLabel`/`actionFromMessages` over real tool parts, and `formatElapsed` (`42s`, `1m 05s`, `1h 02m`). Rows gained `group`; job statuses `completed`/`error`/`cancelled` now map to labels `done`/`err`.
 
 ### P02
 

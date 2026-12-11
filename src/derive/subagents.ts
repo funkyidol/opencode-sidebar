@@ -5,12 +5,18 @@
  * family and status endpoints. Nothing here touches the client or the TUI, so
  * this module runs unchanged under `node --test`.
  *
- * Ordering: a depth-first pre-order walk. Roots and siblings are sorted by
- * `startedAt` ascending (missing start times last), then by `id` so the output
- * is deterministic. A node whose `parentID` does not resolve is treated as a
- * root at depth 0. Components that never reach a root (parent cycles) are walked
- * from their highest-ranked member, so a node is still never emitted before a
- * node it depends on.
+ * Ordering: a depth-first pre-order walk, so a parent always precedes its
+ * children and `depth` is the distance from the root.
+ *
+ * Top-level roots are ordered by status group (`active`, `failed`, `idle`),
+ * then by `startedAt` descending (missing start times last), then by `id`
+ * ascending. That keeps the live work at the top of the list and is stable
+ * across identical inputs. Sibling lists below the top level keep the original
+ * ascending start-time order: the tree shape is not reordered by this module.
+ * A node whose `parentID` does not resolve is treated as a root at depth 0.
+ * Components that never reach a root (parent cycles) are walked from their
+ * highest-ranked member, so a node is still never emitted before a node it
+ * depends on.
  */
 
 import { ROW_LIMIT_CEILING } from "./options.ts"
@@ -29,6 +35,40 @@ const PLACEHOLDER = "–"
  */
 export type SubagentStatus = "running" | "idle" | "pending"
 
+/**
+ * Render group of a row.
+ *
+ * The data layer feeds the job vocabulary through `SubagentInput.status`
+ * (`running`, `completed`, `error`, `cancelled`) as well as the derived
+ * three-state vocabulary, so the plain status string is accepted here and
+ * mapped onto the three groups the section renders.
+ */
+export type SubagentGroup = "active" | "failed" | "idle"
+
+const GROUP_RANK: Readonly<Record<SubagentGroup, number>> = {
+  active: 0,
+  failed: 1,
+  idle: 2,
+}
+
+/**
+ * Map any status string onto a render group.
+ *
+ * `running` is the only active status; `error`, `cancelled` and `failed` are
+ * failures; everything else — including `pending`, `completed`, unknown and
+ * missing values — is idle, so a status this module has never seen can never
+ * pose as live work.
+ */
+export function groupOf(
+  status: SubagentStatus | string | undefined,
+): SubagentGroup {
+  if (status === "running") return "active"
+  if (status === "error" || status === "cancelled" || status === "failed") {
+    return "failed"
+  }
+  return "idle"
+}
+
 export type SubagentInput = {
   id: string
   parentID?: string
@@ -37,7 +77,11 @@ export type SubagentInput = {
   model?: string
   cost?: number
   tokens?: number
-  status?: SubagentStatus
+  /**
+   * Derived status or raw job status. Unknown values are treated as idle; see
+   * `groupOf`.
+   */
+  status?: SubagentStatus | string
   startedAt?: number
 }
 
@@ -48,6 +92,7 @@ export type SubagentRow = {
   agent: string
   cost: string
   status: string
+  group: SubagentGroup
   running: boolean
 }
 
@@ -68,6 +113,10 @@ function statusOf(value: unknown): { label: string; running: boolean } {
   if (value === "running") return { label: "run", running: true }
   if (value === "idle") return { label: "idle", running: false }
   if (value === "pending") return { label: "wait", running: false }
+  if (value === "completed") return { label: "done", running: false }
+  if (value === "error" || value === "cancelled" || value === "failed") {
+    return { label: "err", running: false }
+  }
   return { label: PLACEHOLDER, running: false }
 }
 
@@ -81,6 +130,29 @@ function compareNodes(a: SubagentInput, b: SubagentInput): number {
   const rankA = startRank(a)
   const rankB = startRank(b)
   if (rankA !== rankB) return rankA < rankB ? -1 : 1
+  return a.id < b.id ? -1 : a.id > b.id ? 1 : 0
+}
+
+/** Start-time order used at the top level: newest first, missing last. */
+function compareStartsDescending(a: SubagentInput, b: SubagentInput): number {
+  const rankA = startRank(a)
+  const rankB = startRank(b)
+  const missingA = rankA === Number.POSITIVE_INFINITY
+  const missingB = rankB === Number.POSITIVE_INFINITY
+  if (missingA !== missingB) return missingA ? 1 : -1
+  if (rankA !== rankB) return rankA > rankB ? -1 : 1
+  return 0
+}
+
+/**
+ * Top-level order: group first, then newest start time, then id.
+ * `id` is unique after deduplication, so the order is total and stable.
+ */
+function compareRoots(a: SubagentInput, b: SubagentInput): number {
+  const groupDiff = GROUP_RANK[groupOf(a.status)] - GROUP_RANK[groupOf(b.status)]
+  if (groupDiff !== 0) return groupDiff
+  const startDiff = compareStartsDescending(a, b)
+  if (startDiff !== 0) return startDiff
   return a.id < b.id ? -1 : a.id > b.id ? 1 : 0
 }
 
@@ -121,6 +193,7 @@ function toRow(node: SubagentInput, depth: number): SubagentRow {
     agent: label(node.agent),
     cost: formatCost(node.cost),
     status: status.label,
+    group: groupOf(node.status),
     running: status.running,
   }
 }
@@ -168,7 +241,7 @@ export function buildSubagentRows(
     }
   }
 
-  roots.sort(compareNodes)
+  roots.sort(compareRoots)
   for (const siblings of children.values()) siblings.sort(compareNodes)
 
   const ordered: Array<{ node: SubagentInput; depth: number }> = []
@@ -196,4 +269,72 @@ export function buildSubagentRows(
   const visible = ordered.slice(0, max)
   const rows = visible.map(({ node, depth }) => toRow(node, depth))
   return { rows, hiddenCount: invalidCount + byId.size - rows.length }
+}
+
+/** Group of a row, tolerating rows built before `group` existed. */
+function rowGroup(row: SubagentRow | null | undefined): SubagentGroup {
+  if (!row || typeof row !== "object") return "idle"
+  const group = (row as { group?: unknown }).group
+  if (group === "active" || group === "failed" || group === "idle") {
+    return group
+  }
+  if ((row as { running?: unknown }).running === true) return "active"
+  const status = (row as { status?: unknown }).status
+  if (status === "err" || status === "error" || status === "cancelled") {
+    return "failed"
+  }
+  return groupOf(status as string | undefined)
+}
+
+/**
+ * Collapse idle rows while work is live.
+ *
+ * Active and failed rows are always kept: a failure is never hidden behind a
+ * summary. While at least one row is active, every idle row is dropped and
+ * counted in `hiddenIdle`. When nothing is active the idle rows are listed in
+ * input order up to the remaining space under `limit` (after the failed rows)
+ * and the rest are counted.
+ *
+ * Pure: the input array and its rows are neither mutated nor reordered.
+ */
+export function collapseIdle(
+  rows: readonly SubagentRow[],
+  limit: number,
+): { rows: SubagentRow[]; hiddenIdle: number } {
+  const list: readonly SubagentRow[] = Array.isArray(rows) ? rows : []
+  let activeCount = 0
+  let failedCount = 0
+  for (const row of list) {
+    const group = rowGroup(row)
+    if (group === "active") activeCount += 1
+    else if (group === "failed") failedCount += 1
+  }
+
+  if (activeCount > 0) {
+    const kept: SubagentRow[] = []
+    let hiddenIdle = 0
+    for (const row of list) {
+      if (rowGroup(row) === "idle") hiddenIdle += 1
+      else kept.push(row)
+    }
+    return { rows: kept, hiddenIdle }
+  }
+
+  const capacity = Math.max(0, normalizeMax(limit) - failedCount)
+  const kept: SubagentRow[] = []
+  let keptIdle = 0
+  let hiddenIdle = 0
+  for (const row of list) {
+    if (rowGroup(row) === "idle") {
+      if (keptIdle < capacity) {
+        kept.push(row)
+        keptIdle += 1
+      } else {
+        hiddenIdle += 1
+      }
+    } else {
+      kept.push(row)
+    }
+  }
+  return { rows: kept, hiddenIdle }
 }

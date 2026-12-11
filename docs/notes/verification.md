@@ -7,7 +7,7 @@ Date: 2026-12-11 · OpenCode `v2.5.1` · Node `v26.15.0` · macOS arm64
 | Check | Command | Result |
 | --- | --- | --- |
 | Typecheck | `npx tsc --noEmit -p tsconfig.json` | exit 0, no output |
-| Unit | `node --test tests/` | 263 tests, 0 failures |
+| Unit | `node --test tests/` | 272 tests, 0 failures |
 | Smoke | `EXPECT_SECTIONS=subagents,footer,git,diff bash scripts/smoke.sh` | exit 0, `active=1 frame=11` |
 | Smoke self-test | `bash scripts/smoke.selftest.sh` | exit 0, broken plugin rejected |
 | Live config | `bash scripts/live-config.sh --dry-run` | exit 0, prints only the `plugins` addition |
@@ -18,7 +18,7 @@ Last smoke line:
 ```
 loaded=true slot=function slots=sidebar.content+sidebar.footer
 sections=subagents,footer,git,diff render=true renders=4 width=44
-active=1 frame=11 rendered=subagents:4,footer:1,git:2,diff:2
+active=1 frame=12 rendered=subagents:4,footer:1,git:2,diff:9
 ```
 
 The smoke test is not a load-only test: `validate.mjs` requires every expected
@@ -29,7 +29,11 @@ drawing only its header, or an error-only render, fails. `EXPECT_SECTIONS`
 defaults to all four sections so a bare `bash scripts/smoke.sh` still proves
 coverage.
 
-`frame=11` is flushed mid-run (every tenth tick), not only at teardown, so the
+Row counts are reported live by each section after state changes, so
+`rendered=diff:9` describes the rows on screen (one header plus eight wrapped
+file lines), not the empty first frame.
+
+`frame=12` is flushed mid-run (every tenth tick), not only at teardown, so the
 value proves the interval advanced while drawing.
 
 ## Width

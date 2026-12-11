@@ -20,6 +20,7 @@ import { createEffect, createSignal, onCleanup } from "solid-js"
 import type { SidebarData, SidebarState } from "../data/index.ts"
 import { renderColumns } from "../derive/columns.ts"
 import { truncate } from "../derive/text.ts"
+import { safeLines } from "./safe.ts"
 
 export type GitSectionProps = {
   readonly store: SidebarData
@@ -61,8 +62,9 @@ export function GitSection(props: GitSectionProps) {
     const store = props.store
     // `subscribe` does not replay, so read the snapshot on (re)subscription.
     setState(store.getState())
-    const off = store.subscribe((next) => setState(next))
-    onCleanup(off)
+    let off: (() => void) | undefined
+    onCleanup(() => off?.())
+    off = store.subscribe((next) => setState(next))
     // Once per store, coalesced with the other sections by the data layer.
     void store.refresh()
   })
@@ -93,15 +95,21 @@ export function GitSection(props: GitSectionProps) {
     )
   }
 
+  // One guarded derivation: rows are computed as text inside the accessor, so a
+  // throw lands here rather than in the host's update effect.
+  const view = () =>
+    safeLines(() => {
+      const lines = [header()]
+      if (error() !== undefined) lines.push(truncate(`! ${error()}`, columns()))
+      else if (summary().changed === 0) lines.push(truncate("clean", columns()))
+      return lines
+    }, "git", columns())
+
   return (
     <box>
-      <text fg={MUTED}>{header()}</text>
-      {error() !== undefined ? (
-        <text fg={MUTED}>{truncate(`! ${error()}`, columns())}</text>
-      ) : null}
-      {error() === undefined && summary().changed === 0 ? (
-        <text fg={MUTED}>{truncate("clean", columns())}</text>
-      ) : null}
+      {view().map((line) => (
+        <text fg={MUTED}>{line}</text>
+      ))}
     </box>
   )
 }

@@ -60,3 +60,20 @@ export function safeRender<T>(render: () => T, onError: (error: unknown) => T, i
     }
   }
 }
+
+/**
+ * Guard one reactive derivation that produces text.
+ *
+ * A Solid accessor runs inside the host's update effect, where a wrapper around
+ * element construction cannot catch anything. Sections therefore wrap their own
+ * derivations in this helper, so a bug in a formatter degrades to that section's
+ * error row instead of unwinding the sidebar.
+ */
+export function safeText(compute: () => string, id: string, width: number): string {
+  return safeRender(compute, (error) => errorLine(id, error, width), id, width)
+}
+
+/** Guard a derivation that produces several lines. */
+export function safeLines(compute: () => string[], id: string, width: number): string[] {
+  return safeRender(compute, (error) => [errorLine(id, error, width)], id, width)
+}

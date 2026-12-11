@@ -21,6 +21,7 @@ import type { SidebarData, SidebarState } from "../data/index.ts"
 import { renderColumns } from "../derive/columns.ts"
 import type { DiffRow } from "../derive/diff.ts"
 import { truncate } from "../derive/text.ts"
+import { safeLines } from "./safe.ts"
 
 export type DiffSectionProps = {
   readonly store: SidebarData
@@ -89,8 +90,9 @@ export function DiffSection(props: DiffSectionProps) {
     const store = props.store
     // `subscribe` does not replay, so read the snapshot on (re)subscription.
     setState(store.getState())
-    const off = store.subscribe((next) => setState(next))
-    onCleanup(off)
+    let off: (() => void) | undefined
+    onCleanup(() => off?.())
+    off = store.subscribe((next) => setState(next))
     // Once per store, coalesced with the other sections by the data layer.
     void store.refresh()
   })
@@ -113,23 +115,21 @@ export function DiffSection(props: DiffSectionProps) {
 
   const error = () => state().errors.diff
 
+  const view = () =>
+    safeLines(() => {
+      const lines = [truncate(total() > 0 ? `diff ${total()}` : "diff", columns())]
+      if (error() !== undefined) lines.push(truncate(`! ${error()}`, columns()))
+      else if (total() === 0) lines.push(truncate("no changes", columns()))
+      for (const row of visible()) lines.push(rowText(row, columns()))
+      if (hidden() > 0) lines.push(truncate(`+${hidden()} more`, columns()))
+      return lines
+    }, "diff", columns())
+
   return (
     <box>
-      <text fg={MUTED}>
-        {truncate(total() > 0 ? `diff ${total()}` : "diff", columns())}
-      </text>
-      {error() !== undefined ? (
-        <text fg={MUTED}>{truncate(`! ${error()}`, columns())}</text>
-      ) : null}
-      {visible().map((row) => (
-        <text>{rowText(row, columns())}</text>
+      {view().map((line) => (
+        <text>{line}</text>
       ))}
-      {error() === undefined && total() === 0 ? (
-        <text fg={MUTED}>{truncate("no changes", columns())}</text>
-      ) : null}
-      {hidden() > 0 ? (
-        <text fg={MUTED}>{truncate(`+${hidden()} more`, columns())}</text>
-      ) : null}
     </box>
   )
 }

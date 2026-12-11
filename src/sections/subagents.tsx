@@ -44,6 +44,7 @@ import { formatElapsed } from "../derive/action.ts"
 import { isActiveSubagentRow, renderSubagentBlock } from "../derive/columns.ts"
 import { collapseIdle, type SubagentRow } from "../derive/subagents.ts"
 import { truncate } from "../derive/text.ts"
+import { safeLines } from "./safe.ts"
 
 export type SubagentsSectionProps = {
   readonly store: SidebarData
@@ -250,8 +251,9 @@ export function SubagentsSection(props: SubagentsSectionProps) {
     const store = props.store
     // Read the current snapshot on (re)subscription: `subscribe` does not replay.
     setState(store.getState())
-    const off = store.subscribe((next) => setState(next))
-    onCleanup(off)
+    let off: (() => void) | undefined
+    onCleanup(() => off?.())
+    off = store.subscribe((next) => setState(next))
     // Once per store, not per render: P04 renders subagents only, and the
     // data layer coalesces this with the footer's initial pass.
     void store.refresh()
@@ -298,36 +300,38 @@ export function SubagentsSection(props: SubagentsSectionProps) {
    * row in one frame shows the same elapsed seconds and the derive layer stays
    * clock-injected.
    */
-  const rows = () => {
-    const width = columns()
-    const now = Date.now()
-    const actions = demoEnabled()
-      ? { ...demoActions(now), ...state().subagents.actions }
-      : state().subagents.actions
-    const tick = frame()
-    let activeIndex = 0
-    return layout().rows.map((row) => {
-      const active = isActiveSubagentRow(row)
-      const action = active ? actions[row.id] : undefined
-      const index = active ? activeIndex++ : 0
+  const rowLines = () =>
+    safeLines(() => {
+      const width = columns()
+      const now = Date.now()
+      const actions = demoEnabled()
+        ? { ...demoActions(now), ...state().subagents.actions }
+        : state().subagents.actions
+      const tick = frame()
+      let activeIndex = 0
       // An active row is a two-line block: the name gets a full-width line
       // before the action and elapsed compete for it.
-      const lines = renderSubagentBlock(
-        {
-          ...row,
-          action: active ? (action?.label ?? "") : "",
-          // Runtime of the subagent, not of the current tool: elapsed must keep
-          // counting between tool calls. The action start is only a fallback.
-          elapsed: active
-            ? formatElapsed(row.startedAt ?? action?.startedAt, now)
-            : "",
-        },
-        width,
-        { tick, index },
-      )
-      return lines.map((line: string) => <text>{line}</text>)
-    })
-  }
+      return layout().rows.flatMap((row) => {
+        const active = isActiveSubagentRow(row)
+        const action = active ? actions[row.id] : undefined
+        const index = active ? activeIndex++ : 0
+        return renderSubagentBlock(
+          {
+            ...row,
+            action: active ? (action?.label ?? "") : "",
+            // Runtime of the subagent, not of the current tool: elapsed must keep
+            // counting between tool calls. The action start is only a fallback.
+            elapsed: active
+              ? formatElapsed(row.startedAt ?? action?.startedAt, now)
+              : "",
+          },
+          width,
+          { tick, index },
+        )
+      })
+    }, "subagents", columns())
+
+  const rows = () => rowLines().map((line: string) => <text>{line}</text>)
 
   return (
     <box>

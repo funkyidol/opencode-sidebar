@@ -140,6 +140,9 @@ Two independent read-only reviews covered derive/data and render/integration. Fi
 - **Cost join inconsistency**: the job path read only the session object while the family path preferred `cost(id)`. Both use `sessionCost` now.
 - **Unreachable LRU cap**: a route change already disposes the previous store, so the cap and its test were vacuous. Removed; the test asserts exactly one live store.
 - **`live-config.sh`**: preview now diffs the bytes on disk instead of a re-serialized object, writes are atomic with a `.bak`, rollback warns when no state was recorded, and an emptied `session` object is removed.
-- Documented honestly: `safeRender` guards construction only, not later reactive updates.
+- **Reactive throws**: `safeRender` only guards construction, so sections now guard their own derivations (`safeText`/`safeLines`) inside the accessor, where the host's update effect runs.
+- **`hiddenCount` semantics**: malformed entries are no longer counted as hidden rows, so `+N more` only ever refers to rows that exist but did not fit.
+- **Job path vs family errors**: when `family()` throws while a job list wins, the previous family set is kept and job ids are added, so events for family members without a live job are still honoured.
+- **Small fixes**: `onCleanup` is registered before `subscribe` in every section; the per-child sync timestamp is read once; the coalescing flag is hoisted above the seed path that uses it; the footer test now asserts `3 files` rather than a bare `3`.
 
-Accepted, not fixed: `hiddenCount` counts malformed entries as hidden (locked in by tests; the `+N more` row can overstate); the job path ignores events for family members that have no live job; `MAX_SESSION_STORES`-style multi-store support is gone by design.
+Everything from both review rounds is now fixed. Not changed by design: multi-store support is gone (a route change disposes the previous store), and the demo fixture stays in the smoke pass path because the marker's `errors`, per-section row floors and `1m 05s` grep make an error-only or empty render fail.

@@ -206,7 +206,7 @@ function toRow(node: SubagentInput, depth: number): SubagentRow {
 /**
  * Build tree rows from a flat family list.
  *
- * At most `opts.max` rows are returned; `hiddenCount` reports how many rows were
+ * At most `opts.max` rows are returned; `hiddenCount` reports how many valid rows were
  * omitted so callers can render an overflow line instead of dropping data
  * silently. Entries that are not objects, or whose `id` is not a non-empty
  * string, are skipped and counted as hidden so no row can carry an undefined id
@@ -218,7 +218,6 @@ export function buildSubagentRows(
 ): { rows: SubagentRow[]; hiddenCount: number } {
   const list = Array.isArray(inputs) ? inputs : []
   const byId = new Map<string, SubagentInput>()
-  let invalidCount = 0
   for (const node of list) {
     if (
       !node ||
@@ -226,7 +225,6 @@ export function buildSubagentRows(
       typeof node.id !== "string" ||
       node.id.length === 0
     ) {
-      invalidCount += 1
       continue
     }
     if (!byId.has(node.id)) byId.set(node.id, node)
@@ -273,7 +271,9 @@ export function buildSubagentRows(
   const max = normalizeMax(opts?.max)
   const visible = ordered.slice(0, max)
   const rows = visible.map(({ node, depth }) => toRow(node, depth))
-  return { rows, hiddenCount: invalidCount + byId.size - rows.length }
+  // Only rows that exist but did not fit are "hidden": a malformed entry can
+  // never appear, so counting it would make the "+N more" line lie.
+  return { rows, hiddenCount: byId.size - rows.length }
 }
 
 /** Group of a row, tolerating rows built before `group` existed. */

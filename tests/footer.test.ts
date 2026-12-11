@@ -136,7 +136,7 @@ describe("footer toggle combinations", () => {
 
   test("git and diff on: git counts win", () => {
     const line = buildFooter({ git }, { width: 40, git: true, diff: true })
-    assert.ok(line.includes("3"), line)
+    assert.ok(line.includes("3 files"), line)
     assert.ok(line.includes("+12"), line)
   })
 

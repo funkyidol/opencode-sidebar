@@ -238,7 +238,7 @@ describe("buildSubagentRows", () => {
     assert.equal(capped.hiddenCount, 2)
   })
 
-  test("skips entries without a usable id and counts them as hidden", () => {
+  test("skips malformed entries without inflating the hidden count", () => {
     const { rows, hiddenCount } = buildSubagentRows(
       [{ id: "" }, { id: undefined }, null, 42, { id: "ok" }] as never,
       wide,
@@ -252,7 +252,7 @@ describe("buildSubagentRows", () => {
         (row) => typeof row.id === "string" && row.id.length > 0,
       ),
     )
-    assert.equal(hiddenCount, 4)
+    assert.equal(hiddenCount, 0, "a malformed entry is not a row that could appear")
   })
 
   test("clamps absurd max values to the row-limit ceiling", () => {

@@ -260,6 +260,8 @@ export function createSidebarData(
   let disposed = false
   // Family membership is kept so events for unrelated sessions cost nothing.
   let family: ReadonlySet<string> = new Set()
+  /** Set while a coalesced subagent commit is already scheduled (hoisted: the seed path uses it). */
+  let subagentTickPending = false
 
   function snapshot(input: {
     subagents: SubagentSection
@@ -315,8 +317,13 @@ export function createSidebarData(
 
     if (jobInputs.length > 0) {
       // Event scoping follows both sources: a job child may not appear in
-      // `session.family` yet, and a family member may have no live job.
-      family = new Set([...ids, ...jobInputs.map((input) => input.id)])
+      // `session.family` yet, and a family member may have no live job. When
+      // `family()` threw, the previous set is kept and the job ids are added, so
+      // events for family members with no live job are still honoured.
+      const next = new Set(family ?? [])
+      for (const id of ids) next.add(id)
+      for (const input of jobInputs) next.add(input.id)
+      family = next
       return { section: buildSection(withSessionCost(deps.session, jobInputs)) }
     }
 
@@ -427,9 +434,10 @@ export function createSidebarData(
     if (disposed || !message || typeof message.sync !== "function") return
     if (syncInFlight.has(childID)) return
 
+    const now = clock()
     const last = lastSyncAt.get(childID)
-    if (last !== undefined && clock() - last < THROTTLE_WINDOW_MS) return
-    lastSyncAt.set(childID, clock())
+    if (last !== undefined && now - last < THROTTLE_WINDOW_MS) return
+    lastSyncAt.set(childID, now)
 
     let settled: Promise<void>
     try {
@@ -582,8 +590,6 @@ export function createSidebarData(
    * recompute and therefore one commit on the next microtask, so a subagent that
    * commits in a tight loop cannot fan out into N notifications.
    */
-  let subagentTickPending = false
-
   function commitSubagents(): void {
     subagentTickPending = false
     if (disposed) return

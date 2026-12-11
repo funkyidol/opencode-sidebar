@@ -14,6 +14,7 @@ import { createEffect, createSignal, onCleanup } from "solid-js"
 
 import type { SidebarData, SidebarState } from "../data/index.ts"
 import { buildFooter } from "../derive/footer.ts"
+import { safeText } from "./safe.ts"
 import { truncate } from "../derive/text.ts"
 
 export type FooterSectionProps = {
@@ -43,8 +44,11 @@ export function FooterSection(props: FooterSectionProps) {
   createEffect(() => {
     const store = props.store
     setState(store.getState())
-    const off = store.subscribe((next) => setState(next))
-    onCleanup(off)
+    // Register the cleanup before subscribing, so a throw from `subscribe` cannot
+    // leave the effect without a disposer.
+    let off: (() => void) | undefined
+    onCleanup(() => off?.())
+    off = store.subscribe((next) => setState(next))
     void store.refresh()
   })
 
@@ -55,13 +59,20 @@ export function FooterSection(props: FooterSectionProps) {
 
   // `buildFooter` truncates already; truncating again is idempotent and keeps
   // the single-row guarantee independent of the deriver.
+  // Guarded: a formatter bug degrades to the footer's own error row instead of
+  // unwinding the host's update effect.
   const line = () =>
-    truncate(
-      buildFooter(state(), {
-        width: columns(),
-        git: props.git,
-        diff: props.diff,
-      }),
+    safeText(
+      () =>
+        truncate(
+          buildFooter(state(), {
+            width: columns(),
+            git: props.git,
+            diff: props.diff,
+          }),
+          columns(),
+        ),
+      "footer",
       columns(),
     )
 

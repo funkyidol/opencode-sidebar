@@ -1,7 +1,7 @@
 ---
 schema: 1
 plan: sidebar-subagent-status
-status: approved
+status: complete
 profile: standard
 research: [docs/research/sidebar-subagent-status.md]
 created: "2026-12-11"
@@ -219,7 +219,7 @@ final_checks:
     cwd: /Users/kshitij/git/opencode-sidebar
     timeout_s: 600
     required: true
-final_status: pending
+final_status: verified
 ---
 
 # Sidebar subagents: active-first ordering, collapsed idle, live action

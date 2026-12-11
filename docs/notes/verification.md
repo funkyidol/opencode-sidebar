@@ -55,7 +55,7 @@ below.
 ```diff
    }
 +  "plugins": [
-+    "/Users/kshitij/git/opencode-sidebar"
++    "$REPO"
 +  ]
  }
 ```
@@ -70,7 +70,7 @@ Applied on 2026-12-11 (see below). `~/.config/opencode/cli.json` now contains:
 
 ```json
 {
-  "plugins": ["/Users/kshitij/git/opencode-sidebar"],
+  "plugins": ["$REPO"],
   "session": { "sidebar": "auto" }
 }
 ```

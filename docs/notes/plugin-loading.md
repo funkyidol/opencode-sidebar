@@ -9,7 +9,7 @@ Everything here was measured against the installed binary, not inferred from doc
 `~/.config/opencode/cli.json` (the CLI config) has a `plugins` key — **plural**:
 
 ```json
-{ "plugins": ["/Users/kshitij/git/opencode-sidebar"] }
+{ "plugins": ["$REPO"] }
 ```
 
 - The entry is the **plugin directory**, not a file. Passing `.../src/tui.tsx` loads

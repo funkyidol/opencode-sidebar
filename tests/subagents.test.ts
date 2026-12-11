@@ -489,3 +489,20 @@ describe("collapseIdle", () => {
     assert.equal(collapsed.hiddenIdle, 1)
   })
 })
+
+describe("row start time", () => {
+  test("a finite start is carried, a missing one is omitted", () => {
+    const { rows } = buildSubagentRows(
+      [
+        { id: "a", startedAt: 1700, status: "running" },
+        { id: "b", startedAt: Number.NaN, status: "running" },
+        { id: "c", status: "idle" },
+      ],
+      { max: 8 },
+    )
+    const byId = new Map(rows.map((row) => [row.id, row]))
+    assert.equal(byId.get("a")?.startedAt, 1700)
+    assert.equal("startedAt" in (byId.get("b") ?? {}), false)
+    assert.equal("startedAt" in (byId.get("c") ?? {}), false)
+  })
+})

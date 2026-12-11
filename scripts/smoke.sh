@@ -296,6 +296,11 @@ while [ "$attempt" -le "$ATTEMPTS" ]; do
   if [ -z "$failure" ] && [ "${summary#FAIL }" != "$summary" ]; then
     failure="marker: $summary"
   fi
+  # The demo fixture starts its active row 65 s in the past, so the rendered
+  # elapsed cell proves the elapsed path end to end, not just the marker fields.
+  if [ -z "$failure" ] && ! grep -q "1m 05s" "$log"; then
+    failure="demo-elapsed-not-rendered (expected 1m 05s on the active row)"
+  fi
 
   if [ -n "$failure" ]; then
     echo "smoke: attempt $attempt failed: $failure"

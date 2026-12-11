@@ -307,7 +307,11 @@ export function SubagentsSection(props: SubagentsSectionProps) {
         {
           ...row,
           action: active ? (action?.label ?? "") : "",
-          elapsed: active ? formatElapsed(action?.startedAt, now) : "",
+          // Runtime of the subagent, not of the current tool: elapsed must keep
+          // counting between tool calls. The action start is only a fallback.
+          elapsed: active
+            ? formatElapsed(row.startedAt ?? action?.startedAt, now)
+            : "",
         },
         width,
         { tick, index },

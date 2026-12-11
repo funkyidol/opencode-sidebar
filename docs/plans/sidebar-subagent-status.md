@@ -136,9 +136,47 @@ phases:
         timeout_s: 600
         required: true
     status: verified
+  - id: P06
+    name: Live cost and elapsed from the subagent start
+    depends_on: [P04]
+    phase_base: 61c3a17d0dd93496c7149b37b77885ad22a9bbf1
+    scope:
+      - src/data/jobs.ts
+      - src/data/index.ts
+      - src/derive/subagents.ts
+      - src/sections/subagents.tsx
+      - tests/jobs.test.ts
+      - tests/subagents.test.ts
+      - tests/columns.test.ts
+      - tests/refresh.test.ts
+      - scripts/smoke.sh
+    acceptance:
+      - Job-derived rows carry the child session's cost, read from the session store, instead of a hard zero; a job entry whose cost cannot be read falls back to 0 without failing the section.
+      - Subagent rows expose their start time, taken from the job or session start, and an active row's elapsed time is measured from that start so it advances between tool calls rather than only while a tool runs.
+      - The action label keeps the tool's own start for context, but the visible elapsed on an active row is the subagent's runtime.
+      - Elapsed is recomputed on every spinner tick, so a row that stays active visibly counts up instead of freezing at 0s.
+      - The demo fixture reports a non-zero elapsed (1m 05s) proving the elapsed path end to end in the smoke run.
+      - Unit tests cover the cost join, the startedAt plumbing, elapsed from row start with a fixed clock, and the existing single-line layout is otherwise unchanged.
+    checks:
+      - id: typecheck
+        command: npx tsc --noEmit -p tsconfig.json
+        cwd: /Users/kshitij/git/opencode-sidebar
+        timeout_s: 180
+        required: true
+      - id: unit
+        command: node --test tests/
+        cwd: /Users/kshitij/git/opencode-sidebar
+        timeout_s: 300
+        required: true
+      - id: smoke
+        command: EXPECT_SECTIONS=subagents,footer,git,diff bash scripts/smoke.sh
+        cwd: /Users/kshitij/git/opencode-sidebar
+        timeout_s: 600
+        required: true
+    status: verified
   - id: P05
     name: Two-line subagent names
-    depends_on: [P04]
+    depends_on: [P06]
     phase_base: null
     scope:
       - src/derive/text.ts

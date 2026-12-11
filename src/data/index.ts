@@ -316,7 +316,7 @@ export function createSidebarData(
       // Event scoping follows both sources: a job child may not appear in
       // `session.family` yet, and a family member may have no live job.
       family = new Set([...ids, ...jobInputs.map((input) => input.id)])
-      return { section: buildSection(jobInputs) }
+      return { section: buildSection(withSessionCost(deps.session, jobInputs)) }
     }
 
     if (familyError !== undefined) {
@@ -346,6 +346,30 @@ export function createSidebarData(
    * part simply leaves that child out of `actions` — rows are never dropped and
    * no error is recorded.
    */
+  /**
+   * `job.list` carries no cost, so job rows would report `$0.00` for a running
+   * subagent forever. Join the child session's cost back in; a missing or
+   * unreadable value leaves the row unchanged instead of failing the section.
+   */
+  function withSessionCost(
+    session: typeof deps.session,
+    inputs: readonly SubagentInput[],
+  ): SubagentInput[] {
+    return inputs.map((input) => {
+      try {
+        const info = session.get(input.id)
+        const cost = readField(info, "cost")
+        const tokens = readField(readField(info, "tokens"), "input")
+        if (typeof cost !== "number" || !Number.isFinite(cost)) return input
+        return typeof tokens === "number" && Number.isFinite(tokens)
+          ? { ...input, cost, tokens }
+          : { ...input, cost }
+      } catch {
+        return input
+      }
+    })
+  }
+
   function buildSection(inputs: readonly SubagentInput[]): SubagentSection {
     const built = buildSubagentRows(inputs, { max: options.maxSubagents })
     const actions: Record<string, SubagentAction> = {}

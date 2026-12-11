@@ -94,6 +94,8 @@ export type SubagentRow = {
   status: string
   group: SubagentGroup
   running: boolean
+  /** Start of this subagent, epoch milliseconds; absent when the host omits it. */
+  startedAt?: number
 }
 
 function label(value: unknown): string {
@@ -195,6 +197,9 @@ function toRow(node: SubagentInput, depth: number): SubagentRow {
     status: status.label,
     group: groupOf(node.status),
     running: status.running,
+    ...(typeof node.startedAt === "number" && Number.isFinite(node.startedAt)
+      ? { startedAt: node.startedAt }
+      : {}),
   }
 }
 

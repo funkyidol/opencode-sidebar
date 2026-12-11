@@ -800,6 +800,45 @@ const RUNNING_TOOL_MESSAGES = [
 
 const ACTION = { ses_child: { label: "read src/a.ts", startedAt: 102 } }
 
+describe("job cost join", () => {
+  test("a job row carries the child session cost and start time", async () => {
+    const h = harness()
+    h.state.sessions.ses_job = { id: "ses_job", cost: 0.5, time: { created: 20 } }
+    h.deps.job = {
+      list: () => [
+        {
+          kind: "subagent",
+          childSessionID: "ses_job",
+          agent: "explore",
+          description: "scan the tests",
+          status: "running",
+          time: { started: 20 },
+        },
+      ],
+    }
+
+    const row = build(h).getState().subagents.rows[0]
+    assert.equal(row.cost, "$0.50", "job.list has no cost; it must be joined from the session")
+    assert.equal(row.startedAt, 20, "the row keeps the subagent start for elapsed time")
+  })
+
+  test("an unreadable session keeps the row and reports an unknown cost", () => {
+    const h = harness()
+    h.deps.job = {
+      list: () => [
+        { kind: "subagent", childSessionID: "ses_missing", status: "running", time: { started: 5 } },
+      ],
+    }
+    h.deps.session.get = () => {
+      throw new Error("session down")
+    }
+
+    const row = build(h).getState().subagents.rows[0]
+    assert.equal(row.id, "ses_missing")
+    assert.equal(row.cost, "–", "unknown cost is a dash, not a fake zero")
+  })
+})
+
 describe("job source selection", () => {
   test("prefers job.list for identity, status and description", async () => {
     const h = harness()

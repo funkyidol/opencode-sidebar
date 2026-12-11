@@ -54,10 +54,24 @@ written without `--apply`, and `--apply` records the previous state in
 
 ## Manual check (pending)
 
-After `--apply`, one interactive run should show the three sections and the
-footer line in the sidebar. Record here: terminal size, whether the sidebar
-appeared, and what the sections showed. Without this, "the sidebar works" rests on
-the headless marker alone.
+Applied on 2026-12-11 (see below). `~/.config/opencode/cli.json` now contains:
+
+```json
+{
+  "plugins": ["/Users/kshitij/git/opencode-sidebar"],
+  "session": { "sidebar": "auto" }
+}
+```
+
+A live launch with no environment override reconciles `plugins=15` (14 without the
+plugin) and reports no `Plugin failed` line, so the plugin loads from the real
+config.
+
+Still pending: the interactive look. Open a session, toggle the sidebar with the
+`session.sidebar.toggle` keybind (`<leader>b`), and record here the terminal size,
+whether the sidebar appeared, and what the three sections and footer showed. Until
+then "the sidebar is visible" rests on the headless pseudo-tty, not on a person
+looking at it.
 
 ## Rollback
 
@@ -68,3 +82,11 @@ bash scripts/live-config.sh --rollback --apply
 Removes the `plugins` entry and restores `session.sidebar` from the recorded
 state. Deleting the repo is also sufficient: nothing is installed globally and
 there is no build output.
+
+## Incident: default mode
+
+`scripts/live-config.sh` shipped with `mode="apply"` as its initial value while its
+header claimed dry-run by default, so invoking it with no flags wrote the config
+instead of printing the diff. The default is now `dry`; `--apply` is the only way
+to write. The check `bash scripts/live-config.sh --dry-run` could not catch this
+because it passes the flag explicitly.

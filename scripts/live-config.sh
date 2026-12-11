@@ -27,7 +27,7 @@ ROOT="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
 CONFIG="${OPENCODE_CLI_CONFIG:-$HOME/.config/opencode/cli.json}"
 STATE="$ROOT/.smoke/live-config-state.json"
 
-mode="apply"
+mode="dry"
 rollback=0
 for arg in "$@"; do
   case "$arg" in

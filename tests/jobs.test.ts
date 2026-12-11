@@ -46,6 +46,7 @@ describe("toJobInput", () => {
       agent: "explore",
       status: "running",
       startedAt: 42,
+      completedAt: 99,
     })
   })
 

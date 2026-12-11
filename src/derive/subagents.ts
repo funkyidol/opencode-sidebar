@@ -83,6 +83,8 @@ export type SubagentInput = {
    */
   status?: SubagentStatus | string
   startedAt?: number
+  /** When this subagent finished, epoch milliseconds; absent while it runs. */
+  completedAt?: number
 }
 
 export type SubagentRow = {
@@ -96,6 +98,8 @@ export type SubagentRow = {
   running: boolean
   /** Start of this subagent, epoch milliseconds; absent when the host omits it. */
   startedAt?: number
+  /** End of this subagent, epoch milliseconds; absent while it is still running. */
+  completedAt?: number
 }
 
 function label(value: unknown): string {
@@ -199,6 +203,9 @@ function toRow(node: SubagentInput, depth: number): SubagentRow {
     running: status.running,
     ...(typeof node.startedAt === "number" && Number.isFinite(node.startedAt)
       ? { startedAt: node.startedAt }
+      : {}),
+    ...(typeof node.completedAt === "number" && Number.isFinite(node.completedAt)
+      ? { completedAt: node.completedAt }
       : {}),
   }
 }

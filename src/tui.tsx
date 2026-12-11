@@ -110,6 +110,8 @@ type SectionContext = {
   readonly width: () => number
   /** Report the spinner tick count so the marker can prove the tick advanced. */
   readonly onFrame: (ticks: number) => void
+  /** Report the section's current line count so the marker matches the screen. */
+  readonly onLines: (lines: number) => void
 }
 
 type SectionSpec = {
@@ -119,8 +121,11 @@ type SectionSpec = {
   readonly slot: "sidebar.content" | "sidebar.footer"
   /** The single toggle rule. */
   readonly enabled: (options: SidebarOptions) => boolean
-  /** Rendered row count, from the same conditions the section draws. */
-  readonly rows: (state: SidebarState, options: SidebarOptions) => number
+  /**
+   * Rendered line count for a given band width, from the same helpers the section
+   * draws with, so the marker cannot drift from the screen.
+   */
+  readonly rows: (state: SidebarState, options: SidebarOptions, width: number) => number
   /** Optional live evidence recorded next to the row count. */
   readonly evidence?: (
     state: SidebarState,
@@ -148,9 +153,10 @@ const SECTIONS: readonly SectionSpec[] = [
       frame: spinnerTicks(),
     }),
 
-    render: ({ store, options, width, onFrame }) => (
+    render: ({ store, options, width, onFrame, onLines }) => (
       <SubagentsSection
         onFrame={onFrame}
+        onLines={onLines}
         store={store}
         maxRows={options.maxSubagents}
         width={width}
@@ -162,8 +168,9 @@ const SECTIONS: readonly SectionSpec[] = [
     slot: "sidebar.footer",
     enabled: () => true,
     rows: () => footerLineCount(),
-    render: ({ store, options, width }) => (
+    render: ({ store, options, width, onLines }) => (
       <FooterSection
+        onLines={onLines}
         store={store}
         width={width}
         git={options.git}
@@ -175,16 +182,17 @@ const SECTIONS: readonly SectionSpec[] = [
     id: "git",
     slot: "sidebar.content",
     enabled: (options) => options.git,
-    rows: (state) => gitLineCount(state),
+    rows: (state, _options, width) => gitLineCount(state, width),
     render: ({ store, width }) => <GitSection store={store} width={width} />,
   },
   {
     id: "diff",
     slot: "sidebar.content",
     enabled: (options) => options.diff,
-    rows: (state, options) => diffLineCount(state, options.maxDiffFiles),
-    render: ({ store, options, width }) => (
+    rows: (state, options, width) => diffLineCount(state, options.maxDiffFiles, width),
+    render: ({ store, options, width, onLines }) => (
       <DiffSection
+        onLines={onLines}
         store={store}
         maxRows={options.maxDiffFiles}
         width={width}
@@ -219,6 +227,7 @@ export default Plugin.define({
     // The effective width every section budgets against: the sidebar band, not
     // the whole terminal.
     const width = () => bandWidth(rendererWidth())
+    const widthOf = () => width()
 
     const marker: Marker = {
       id: PLUGIN_ID,
@@ -275,6 +284,19 @@ export default Plugin.define({
       if (marker.frame % 10 === 0) writeMarker()
     }
 
+    /**
+     * Sections report their live line count after each state change. The slot
+     * render runs once at mount, when the first snapshot is still empty, so the
+     * registration-time count alone would describe a screen nobody sees.
+     */
+    const noteLines = (sectionID: SectionID) => (lines: number) => {
+      if (!Number.isFinite(lines) || lines < 0) return
+      const next = Math.floor(lines)
+      if (marker.rendered[sectionID] === next) return
+      marker.rendered[sectionID] = next
+      writeMarker()
+    }
+
     const noteRender = (
       sectionID: SectionID,
       lineCount: number,
@@ -320,9 +342,16 @@ export default Plugin.define({
         return safeRender(
           () => {
             const state = store.getState()
-            noteRender(spec.id, spec.rows(state, options), spec.evidence?.(state, options))
+            const band = widthOf()
+            noteRender(spec.id, spec.rows(state, options, band), spec.evidence?.(state, options))
             noteErrors(state)
-            return spec.render({ store, options, width, onFrame: noteFrame })
+            return spec.render({
+              store,
+              options,
+              width,
+              onFrame: noteFrame,
+              onLines: noteLines(spec.id),
+            })
           },
 
           (error) => (

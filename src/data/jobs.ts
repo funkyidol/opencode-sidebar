@@ -95,9 +95,14 @@ export function toJobInput(
   const agent = text(readField(entry, "agent"))
   if (agent !== undefined) input.agent = agent
 
-  const started = readField(readField(entry, "time"), "started")
+  const time = readField(entry, "time")
+  const started = readField(time, "started")
   if (typeof started === "number" && Number.isFinite(started)) {
     input.startedAt = started
+  }
+  const completed = readField(time, "completed")
+  if (typeof completed === "number" && Number.isFinite(completed)) {
+    input.completedAt = completed
   }
 
   return input

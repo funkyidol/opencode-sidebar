@@ -203,6 +203,49 @@ phases:
         timeout_s: 300
         required: true
     status: verified
+  - id: P07
+    name: Two-line rows for every subagent, git and diff
+    depends_on: [P05]
+    phase_base: 1d01737
+    scope:
+      - src/derive/subagents.ts
+      - src/derive/action.ts
+      - src/derive/columns.ts
+      - src/data/jobs.ts
+      - src/data/session.ts
+      - src/sections/subagents.tsx
+      - src/sections/git.tsx
+      - src/sections/diff.tsx
+      - tests/subagents.test.ts
+      - tests/columns.test.ts
+      - tests/jobs.test.ts
+      - tests/action.test.ts
+      - src/tui.tsx
+      - src/sections/footer.tsx
+    acceptance:
+      - Idle and failed subagent rows are two-line blocks like active rows, without a spinner, and show cost, status and elapsed.
+      - Elapsed is shown for every subagent that has a start time; a finished row measures start to completion, an unfinished one measures start to now, and a row with no start time shows nothing rather than 0s.
+      - Rows carry a completion time sourced from the job payload or the session, and a missing completion falls back to now without throwing.
+      - Diff rows wrap the file path onto a second line before ellipsizing, with the add and delete counts kept whole and visible on the second line.
+      - The git section header wraps the branch and counts onto a second line before ellipsizing, and a clean or error state still renders as it does today.
+      - Every rendered line stays inside the band width at 16, 24 and 44 columns, and the marker row counts match the lines actually drawn.
+    checks:
+      - id: typecheck
+        command: npx tsc --noEmit -p tsconfig.json
+        cwd: /Users/kshitij/git/opencode-sidebar
+        timeout_s: 180
+        required: true
+      - id: unit
+        command: node --test tests/
+        cwd: /Users/kshitij/git/opencode-sidebar
+        timeout_s: 300
+        required: true
+      - id: smoke
+        command: EXPECT_SECTIONS=subagents,footer,git,diff bash scripts/smoke.sh
+        cwd: /Users/kshitij/git/opencode-sidebar
+        timeout_s: 600
+        required: true
+    status: verified
 final_checks:
   - id: final-typecheck
     command: npx tsc --noEmit -p tsconfig.json
@@ -291,6 +334,8 @@ Turn the subagent section from a flat list into a live view: active subagents at
 - Also fixed here (amended scope): `formatElapsed` treated a millisecond epoch delta as seconds, so a 65 second subagent reported `18h 03m`. Its tests used second-scale numbers and could not catch it; they now use epoch milliseconds.
 
 ## Outcome
+
+Follow-up (P07): all subagent rows are two-line with elapsed, and git/diff rows wrap before ellipsizing.
 
 Shipped and verified: P01-P06, 261 unit tests, and a smoke run that asserts all
 four sections render, an active row exists, the spinner advances, and the elapsed

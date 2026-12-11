@@ -6,6 +6,7 @@ import {
   bandWidth,
   columnBudget,
   renderColumns,
+  renderFileBlock,
   renderSubagentBlock,
   renderSubagentRow,
   spinnerFrame,
@@ -382,9 +383,17 @@ describe("renderSubagentBlock", () => {
     }
   })
 
-  test("idle rows stay single-line", () => {
-    const lines = renderSubagentBlock({ ...active, group: "idle", running: false, status: "done" }, 44)
-    assert.equal(lines.length, 1)
+  test("idle and failed rows are two-line blocks without a spinner", () => {
+    for (const group of ["idle", "failed"] as const) {
+      const lines = renderSubagentBlock(
+        { ...active, group, running: false, status: group === "idle" ? "done" : "err", elapsed: "2m 10s" },
+        44,
+      )
+      assert.equal(lines.length, 2, group)
+      assert.equal(/[⠋⠙⠹⠸⠼⠴⠦⠧⠇⠏]/.test(lines[0]), false, `${group} must not spin`)
+      assert.ok(lines[1].includes("2m 10s"), `${group} should keep elapsed: ${lines[1]}`)
+      assert.ok(lines[1].includes("$0.42"), `${group} should keep cost: ${lines[1]}`)
+    }
   })
 
   test("a depth-3 row indents both lines without overflowing", () => {
@@ -392,5 +401,46 @@ describe("renderSubagentBlock", () => {
     assert.equal(lines.length, 2)
     for (const line of lines) assert.ok(displayWidth(line) <= 24, JSON.stringify(line))
     assert.ok(lines[1].startsWith("      "), JSON.stringify(lines[1]))
+  })
+})
+
+describe("renderFileBlock", () => {
+  const longPath = "src/components/sidebar/some/deeply/nested/file-name.ts"
+
+  test("a row that fits stays on one line", () => {
+    const lines = renderFileBlock({ prefix: "M ", path: "a.ts", numerics: ["+1", "−2"] }, 44)
+    assert.equal(lines.length, 1, JSON.stringify(lines))
+    assert.ok(lines[0].endsWith("+1 −2"), lines[0])
+  })
+
+  test("a long path wraps and the counts stay on the second line", () => {
+    const lines = renderFileBlock({ prefix: "M ", path: longPath, numerics: ["+83", "−1"] }, 24)
+    assert.equal(lines.length, 2, JSON.stringify(lines))
+    assert.ok(lines[0].startsWith("M "), lines[0])
+    assert.ok(lines[1].includes("+83"), `counts lost: ${JSON.stringify(lines)}`)
+    assert.ok(lines[1].includes("−1"), `counts lost: ${JSON.stringify(lines)}`)
+    for (const line of lines) assert.ok(displayWidth(line) <= 24, JSON.stringify(line))
+  })
+
+  test("the path is ellipsized only after both lines are full", () => {
+    const lines = renderFileBlock({ prefix: "M ", path: longPath, numerics: ["+83", "−1"] }, 24)
+    assert.equal(lines[0].includes("…"), false, `line one should not ellipsize: ${lines[0]}`)
+    assert.equal(lines[1].includes("…"), true, `line two should ellipsize: ${lines[1]}`)
+  })
+
+  test("a git-style header wraps the same way", () => {
+    const lines = renderFileBlock(
+      { prefix: "git ", path: "feature/a-very-long-branch-name · 12 files", numerics: ["+264", "−8"] },
+      24,
+    )
+    assert.equal(lines.length, 2, JSON.stringify(lines))
+    assert.ok(lines[1].includes("+264"), JSON.stringify(lines))
+    for (const line of lines) assert.ok(displayWidth(line) <= 24, JSON.stringify(line))
+  })
+
+  test("degenerate widths are deterministic and empty", () => {
+    assert.deepEqual(renderFileBlock({ path: longPath }, 0), [])
+    assert.deepEqual(renderFileBlock(undefined, 0), [])
+    assert.doesNotThrow(() => renderFileBlock({ path: longPath, numerics: ["+1"] }, 4))
   })
 })

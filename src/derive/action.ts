@@ -190,3 +190,28 @@ export function formatElapsed(
   }
   return `${Math.floor(seconds / 3600)}h ${pad2(Math.floor((seconds % 3600) / 60))}m`
 }
+
+/**
+ * Elapsed cell for any subagent row, active or finished.
+ *
+ * A finished row measures start to completion (a fixed duration); a live one
+ * measures start to now. `fallbackStart` covers hosts that report the action's
+ * start but not the session's. No start time means no cell at all, rather than a
+ * misleading `0s`.
+ */
+export function rowElapsed(
+  input: { startedAt?: number; completedAt?: number } | undefined,
+  fallbackStart: number | undefined,
+  now: number,
+): string {
+  const started =
+    typeof input?.startedAt === "number" && Number.isFinite(input.startedAt)
+      ? input.startedAt
+      : fallbackStart
+  if (typeof started !== "number" || !Number.isFinite(started)) return ""
+  const end =
+    typeof input?.completedAt === "number" && Number.isFinite(input.completedAt)
+      ? input.completedAt
+      : now
+  return formatElapsed(started, end)
+}

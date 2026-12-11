@@ -5,6 +5,7 @@ import {
   actionFromMessages,
   buildActionLabel,
   formatElapsed,
+  rowElapsed,
 } from "../src/derive/action.ts"
 
 /** An object whose every property read throws. */
@@ -365,5 +366,26 @@ describe("formatElapsed", () => {
     assert.equal(formatElapsed(0, 3_600_000), "1h 00m")
     assert.equal(formatElapsed(0, 86_400_000), "24h 00m")
     assert.equal(formatElapsed(0, 90_061_000), "25h 01m")
+  })
+})
+
+describe("rowElapsed", () => {
+  test("a finished row measures start to completion", () => {
+    assert.equal(rowElapsed({ startedAt: 1_000, completedAt: 66_000 }, undefined, 9_999_999), "1m 05s")
+  })
+
+  test("a live row measures start to now", () => {
+    assert.equal(rowElapsed({ startedAt: 1_000 }, undefined, 43_000), "42s")
+  })
+
+  test("the action start is only a fallback", () => {
+    assert.equal(rowElapsed({}, 1_000, 43_000), "42s")
+    assert.equal(rowElapsed({ startedAt: 2_000 }, 1_000, 43_000), "41s")
+  })
+
+  test("no start time means no cell, not 0s", () => {
+    assert.equal(rowElapsed({}, undefined, 43_000), "")
+    assert.equal(rowElapsed(undefined, undefined, 43_000), "")
+    assert.equal(rowElapsed({ startedAt: Number.NaN }, undefined, 43_000), "")
   })
 })

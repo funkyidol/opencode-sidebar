@@ -40,7 +40,7 @@
 import { createEffect, createSignal, onCleanup } from "solid-js"
 
 import type { SidebarData, SidebarState, SubagentAction } from "../data/index.ts"
-import { formatElapsed } from "../derive/action.ts"
+import { rowElapsed } from "../derive/action.ts"
 import { isActiveSubagentRow, renderSubagentBlock } from "../derive/columns.ts"
 import { collapseIdle, type SubagentRow } from "../derive/subagents.ts"
 import { truncate } from "../derive/text.ts"
@@ -53,6 +53,8 @@ export type SubagentsSectionProps = {
   readonly width: () => number
   /** Reports the monotonic tick count so the marker can prove the tick advanced. */
   readonly onFrame?: (ticks: number) => void
+  /** Reports the rendered line count so the marker matches the screen. */
+  readonly onLines?: (lines: number) => void
 }
 
 /** Muted foreground used for the header, placeholders and summary lines. */
@@ -93,27 +95,32 @@ const DEMO_ELAPSED_MS = 65_000
  * marker counts and the layout the component draws cannot disagree. Adding them
  * is gated by `demoEnabled` in the callers, never here.
  */
-export function demoRows(): SubagentRow[] {
+export function demoRows(now: number = Date.now()): SubagentRow[] {
+  // Real start/completion times so the demo exercises the same elapsed path as a
+  // live row: the active row is 65 s old, the idle one ran for 65 s.
   return [
     {
       id: DEMO_ACTIVE_ID,
       depth: 0,
       title: "demo subagent",
       agent: "build",
-      cost: PLACEHOLDER,
+      cost: "$0.42",
       status: "run",
       group: "active",
       running: true,
+      startedAt: now - 65_000,
     },
     {
       id: DEMO_IDLE_ID,
       depth: 0,
       title: "demo idle",
       agent: "explore",
-      cost: PLACEHOLDER,
+      cost: "$0.42",
       status: "done",
       group: "idle",
       running: false,
+      startedAt: now - 125_000,
+      completedAt: now - 60_000,
     },
   ]
 }
@@ -209,11 +216,8 @@ export function subagentLineCount(
   let lines = 1
   if (state.errors.subagents !== undefined) lines += 1
   else if (totalRows(state) + demo.length === 0) lines += 1
-  // Active rows are two-line blocks; idle and failed rows stay single-line.
-  lines += layout.rows.reduce(
-    (total, row) => total + (isActiveSubagentRow(row) ? 2 : 1),
-    0,
-  )
+  // Every subagent row is a two-line block.
+  lines += layout.rows.length * 2
   if (layout.hiddenIdle > 0) lines += 1
   if (layout.overflow > 0) lines += 1
   return lines
@@ -285,6 +289,11 @@ export function SubagentsSection(props: SubagentsSectionProps) {
     stopTicking()
   })
 
+  // Live line count: mount-time counting would describe the empty first frame.
+  createEffect(() => {
+    props.onLines?.(subagentLineCount(state(), props.maxRows))
+  })
+
   const columns = () => limitOf(props.width())
 
   const layout = () => layoutOf(state(), limitOf(props.maxRows), demoLayoutRows())
@@ -319,11 +328,10 @@ export function SubagentsSection(props: SubagentsSectionProps) {
           {
             ...row,
             action: active ? (action?.label ?? "") : "",
-            // Runtime of the subagent, not of the current tool: elapsed must keep
-            // counting between tool calls. The action start is only a fallback.
-            elapsed: active
-              ? formatElapsed(row.startedAt ?? action?.startedAt, now)
-              : "",
+            // Runtime of the subagent, not of the current tool. A finished row
+            // measures start to completion; a live one start to now. The action
+            // start is only a fallback when the host gave no session start.
+            elapsed: rowElapsed(row, action?.startedAt, now),
           },
           width,
           { tick, index },

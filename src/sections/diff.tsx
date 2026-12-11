@@ -18,7 +18,7 @@
 import { createEffect, createSignal, onCleanup } from "solid-js"
 
 import type { SidebarData, SidebarState } from "../data/index.ts"
-import { renderColumns } from "../derive/columns.ts"
+import { renderFileBlock } from "../derive/columns.ts"
 import type { DiffRow } from "../derive/diff.ts"
 import { truncate } from "../derive/text.ts"
 import { safeLines } from "./safe.ts"
@@ -29,6 +29,8 @@ export type DiffSectionProps = {
   readonly maxRows: number
   /** Effective sidebar band width, already clamped by `bandWidth`. */
   readonly width: () => number
+  /** Reports the rendered line count so the marker matches the screen. */
+  readonly onLines?: (lines: number) => void
 }
 
 /** Muted foreground used for the header, placeholders and error rows. */
@@ -52,8 +54,8 @@ function marker(status: DiffRow["status"]): string {
 }
 
 /** One file row: status marker, path, then add and delete counts. */
-function rowText(row: DiffRow, columns: number): string {
-  return renderColumns(
+function rowLines(row: DiffRow, columns: number): string[] {
+  return renderFileBlock(
     {
       prefix: `${marker(row.status)} `,
       path: row.file,
@@ -71,12 +73,13 @@ function rowText(row: DiffRow, columns: number): string {
 export function diffLineCount(
   state: SidebarState,
   maxRows: number,
+  width: number,
 ): number {
   const section = state.diff
   const visible = section.rows.slice(0, limitOf(maxRows))
   const total = section.rows.length + section.hiddenCount
   const hidden = section.hiddenCount + section.rows.length - visible.length
-  let lines = 1 + visible.length
+  let lines = 1 + visible.reduce((sum, row) => sum + rowLines(row, width).length, 0)
   if (state.errors.diff !== undefined) lines += 1
   else if (total === 0) lines += 1
   if (hidden > 0) lines += 1
@@ -120,10 +123,16 @@ export function DiffSection(props: DiffSectionProps) {
       const lines = [truncate(total() > 0 ? `diff ${total()}` : "diff", columns())]
       if (error() !== undefined) lines.push(truncate(`! ${error()}`, columns()))
       else if (total() === 0) lines.push(truncate("no changes", columns()))
-      for (const row of visible()) lines.push(rowText(row, columns()))
+      for (const row of visible()) lines.push(...rowLines(row, columns()))
       if (hidden() > 0) lines.push(truncate(`+${hidden()} more`, columns()))
       return lines
     }, "diff", columns())
+
+  // Report the live count: the marker must describe the rows on screen, not the
+  // empty first frame recorded at mount.
+  createEffect(() => {
+    props.onLines?.(view().length)
+  })
 
   return (
     <box>

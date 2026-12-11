@@ -308,18 +308,16 @@ function flexibleCells(title: string, action: string, width: number): string {
 
 
 /**
- * Two-line block for an active subagent: the name gets a full-width line before
+ * Two-line block for a subagent row: the name gets a full-width line before
  * anything else competes for room, and the second line carries the rest of the
- * name, the live action and the elapsed time.
+ * name, the live action (active rows only), the elapsed time, the cost and the
+ * status.
  *
- * This is a deliberate change from the single-line row: sharing one line between
- * name, action, elapsed, cost and status truncated the name to a few characters
- * in a 44-column band. Cost and status move to the end of the second line and
- * are dropped whole when they do not fit; the elapsed cell is the last thing
- * clipped, because a stale-looking timer is worse than a short label.
- *
- * Idle and failed rows stay single-line, so the block returns one element for
- * them and two for an active row.
+ * Active rows lead with a spinner; idle and failed rows keep the same shape
+ * without one, so a finished subagent still shows its duration and cost instead
+ * of a squeezed single line. Elapsed is reserved first (it is the live value),
+ * the action takes at most half of what remains, and cost/status are dropped
+ * whole rather than clipped when the band is too narrow.
  */
 export function renderSubagentBlock(
   row: SubagentRowView | undefined,
@@ -329,17 +327,19 @@ export function renderSubagentBlock(
   const width = columns(available)
   const cap = Math.max(0, width - RESERVE)
   if (cap === 0) return []
-  if (!isActiveSubagentRow(row)) return [renderSubagentRow(row, available, options)]
 
   const depth =
     typeof row?.depth === "number" && Number.isFinite(row.depth) && row.depth > 0
       ? Math.floor(row.depth)
       : 0
   const indent = " ".repeat(Math.min(depth * INDENT_WIDTH, Math.max(0, cap - 12)))
-  const spinner = `${spinnerFrame(options?.tick ?? 0, options?.index ?? 0)} `
+  const active = isActiveSubagentRow(row)
+  const spinner = active
+    ? `${spinnerFrame(options?.tick ?? 0, options?.index ?? 0)} `
+    : ""
   const agent = typeof row?.agent === "string" ? row.agent : ""
   const title = typeof row?.title === "string" ? row.title : ""
-  const action = typeof row?.action === "string" ? row.action : ""
+  const action = active && typeof row?.action === "string" ? row.action : ""
   const elapsed = typeof row?.elapsed === "string" ? row.elapsed : ""
   const cost = typeof row?.cost === "string" ? row.cost : ""
   const status = typeof row?.status === "string" ? row.status : ""
@@ -348,8 +348,7 @@ export function renderSubagentBlock(
   const prefixWidth = displayWidth(prefix)
   if (prefixWidth >= cap) return [truncate(prefix, cap)]
 
-  const lineIndent = indent
-  const indentWidth = displayWidth(lineIndent)
+  const indentWidth = displayWidth(indent)
   const firstRoom = cap - prefixWidth
   const secondRoom = Math.max(0, cap - indentWidth)
   // Both lines share the narrower room so a wrapped name reads evenly.
@@ -359,33 +358,77 @@ export function renderSubagentBlock(
 
   const line1 = truncate(`${prefix}${head}`, cap)
 
-  // Line two shares its room between the name remainder, the action and the
-  // elapsed cell. Elapsed is reserved first (it is the live number), the action
-  // takes at most half of what is left, and the name keeps the rest: a long name
-  // must not starve the action that says what the subagent is doing.
-  const elapsedFor = elapsed.length > 0 ? elapsed : ""
-  const reserved = displayWidth(elapsedFor) + (elapsedFor.length > 0 ? 1 : 0)
+  // Reserve the numeric tail first so the live values survive; drop status, then
+  // cost, when even that does not fit. Elapsed is clipped only as a last resort.
+  let tail = [elapsed, cost, status].filter((cell) => cell.length > 0)
+  let reserved = tail.reduce((sum, cell) => sum + displayWidth(cell) + GAP, 0)
+  while (tail.length > 1 && reserved > secondRoom) {
+    tail = tail.slice(0, -1)
+    reserved = tail.reduce((sum, cell) => sum + displayWidth(cell) + GAP, 0)
+  }
+
   const shared = Math.max(0, secondRoom - reserved)
   const actionRoom =
-    action.length > 0 ? Math.min(displayWidth(action), Math.max(0, Math.floor(shared / 2))) : 0
-  const nameRoom = Math.max(0, shared - (actionRoom > 0 ? actionRoom + 1 : 0))
+    action.length > 0
+      ? Math.min(displayWidth(action), Math.max(0, Math.floor(shared / 2)))
+      : 0
+  const nameRoom = Math.max(0, shared - (actionRoom > 0 ? actionRoom + GAP : 0))
 
   const cells = [
     nameRoom > 0 ? truncate(rest, nameRoom) : "",
     actionRoom > 0 ? truncate(action, actionRoom) : "",
-    elapsedFor,
+    ...tail,
   ].filter((cell) => cell.length > 0)
 
-  let body = cells.join(" ")
+  return [line1, truncate(`${indent}${cells.join(" ")}`, cap)]
+}
 
-  // Cost and status are all-or-nothing: dropping them beats a clipped number.
-  for (const cell of [cost, status]) {
-    if (cell.length === 0) continue
-    const candidate = body.length > 0 ? `${body} ${cell}` : cell
-    if (displayWidth(`${lineIndent}${candidate}`) <= cap) body = candidate
-  }
+/**
+ * One or two lines for a file-like row (a diff entry, the git header): a status
+ * prefix, a path or label, and numeric cells that must stay whole.
+ *
+ * A row that fits on one line keeps today's layout. Otherwise the path wraps onto
+ * a second line and the counts stay on that second line, so a deep path is no
+ * longer truncated at the first line just to keep `+12 −4` visible.
+ */
+export function renderFileBlock(
+  row: ColumnsRow | undefined,
+  available: number,
+  options: { indent?: string } = {},
+): string[] {
+  const width = columns(available)
+  const cap = Math.max(0, width - RESERVE)
+  if (cap === 0) return []
 
-  return [line1, truncate(`${lineIndent}${body}`, cap)]
+  const prefix = typeof row?.prefix === "string" ? row.prefix : ""
+  const path = typeof row?.path === "string" ? row.path : ""
+  const numerics = Array.isArray(row?.numerics)
+    ? row.numerics.filter((value): value is string => typeof value === "string")
+    : []
+  const indent = typeof options.indent === "string" ? options.indent : ""
+
+  const prefixWidth = displayWidth(prefix)
+  const numericsWidth =
+    numerics.reduce((sum, cell) => sum + displayWidth(cell), 0) +
+    Math.max(0, numerics.length - 1) * GAP
+  const needed =
+    prefixWidth + displayWidth(path) + (numerics.length > 0 ? GAP + numericsWidth : 0)
+
+  if (needed <= cap) return [renderColumns({ prefix, path, numerics }, available)]
+
+  const nameRoom = Math.max(0, cap - prefixWidth)
+  const lines = wrapColumns(path, nameRoom, 2)
+  const head = lines[0] ?? ""
+  const rest = lines[1] ?? ""
+
+  const secondRoom = Math.max(0, cap - displayWidth(indent) - (numericsWidth > 0 ? GAP + numericsWidth : 0))
+  const tail = rest.length > 0 ? truncate(rest, secondRoom) : ""
+  const second = [tail, ...numerics].filter((cell) => cell.length > 0).join(" ")
+
+  return [
+    truncate(`${prefix}${head}`, cap),
+    truncate(`${indent}${second}`, cap),
+  ]
 }
 
 /**

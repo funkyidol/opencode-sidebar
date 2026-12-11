@@ -221,9 +221,14 @@ export function toSubagentInput(
   const cost = sessionCost(source, id, session)
   if (cost !== undefined) input.cost = cost
 
-  const created = readField(readField(session, "time"), "created")
+  const time = readField(session, "time")
+  const created = readField(time, "created")
   if (typeof created === "number" && Number.isFinite(created)) {
     input.startedAt = created
+  }
+  const completed = readField(time, "completed")
+  if (typeof completed === "number" && Number.isFinite(completed)) {
+    input.completedAt = completed
   }
 
   input.status = sessionStatus(source, id)

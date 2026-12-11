@@ -18,7 +18,7 @@
 import { createEffect, createSignal, onCleanup } from "solid-js"
 
 import type { SidebarData, SidebarState } from "../data/index.ts"
-import { renderColumns } from "../derive/columns.ts"
+import { renderColumns, renderFileBlock } from "../derive/columns.ts"
 import { truncate } from "../derive/text.ts"
 import { safeLines } from "./safe.ts"
 
@@ -26,6 +26,8 @@ export type GitSectionProps = {
   readonly store: SidebarData
   /** Effective sidebar band width, already clamped by `bandWidth`. */
   readonly width: () => number
+  /** Reports the rendered line count so the marker matches the screen. */
+  readonly onLines?: (lines: number) => void
 }
 
 /** Muted foreground used for the header, the clean row and the error row. */
@@ -42,11 +44,18 @@ function columnsOf(value: unknown): number {
  * Rendered row count for the marker: header, then either the error row or the
  * clean row. Derived from the same conditions the component uses.
  */
-export function gitLineCount(state: SidebarState): number {
-  let lines = 1
-  if (state.errors.git !== undefined) lines += 1
-  else if (state.git.changed === 0) lines += 1
-  return lines
+export function gitLineCount(state: SidebarState, width: number): number {
+  const git = state.git
+  const failed = state.errors.git !== undefined
+  if (failed || git.changed === 0) return 2
+  return renderFileBlock(
+    {
+      prefix: LABEL,
+      path: `${git.branch} · ${git.changed} ${git.changed === 1 ? "file" : "files"}`,
+      numerics: [`+${git.additions}`, `${MINUS}${git.deletions}`],
+    },
+    width,
+  ).length
 }
 
 /** Unicode minus, matching the footer and the diff section. */
@@ -99,11 +108,29 @@ export function GitSection(props: GitSectionProps) {
   // throw lands here rather than in the host's update effect.
   const view = () =>
     safeLines(() => {
-      const lines = [header()]
-      if (error() !== undefined) lines.push(truncate(`! ${error()}`, columns()))
-      else if (summary().changed === 0) lines.push(truncate("clean", columns()))
-      return lines
+      const git = summary()
+      if (error() !== undefined) {
+        return [header(), truncate(`! ${error()}`, columns())]
+      }
+      if (git.changed === 0) {
+        return [header(), truncate("clean", columns())]
+      }
+      // The counts wrap with the branch instead of being squeezed onto one line.
+      return renderFileBlock(
+        {
+          prefix: LABEL,
+          path: `${git.branch} · ${git.changed} ${git.changed === 1 ? "file" : "files"}`,
+          numerics: [`+${git.additions}`, `${MINUS}${git.deletions}`],
+        },
+        columns(),
+      )
     }, "git", columns())
+
+  // Report the live count: the marker must describe the rows on screen, not the
+  // empty first frame recorded at mount.
+  createEffect(() => {
+    props.onLines?.(view().length)
+  })
 
   return (
     <box>

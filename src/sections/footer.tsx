@@ -25,6 +25,8 @@ export type FooterSectionProps = {
   readonly git: boolean
   /** `options.diff`: fallback source for the verdict and totals. */
   readonly diff: boolean
+  /** Reports the rendered line count so the marker matches the screen. */
+  readonly onLines?: (lines: number) => void
 }
 
 /**
@@ -75,6 +77,10 @@ export function FooterSection(props: FooterSectionProps) {
       "footer",
       columns(),
     )
+
+  createEffect(() => {
+    props.onLines?.(1)
+  })
 
   return <text>{line()}</text>
 }

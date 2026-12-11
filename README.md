@@ -15,6 +15,24 @@ view of what your agents are doing.
 Everything is drawn inside the OpenCode sidebar band, so rows wrap to two lines
 before they ellipsize.
 
+## Screenshots
+
+<table>
+  <tr>
+    <td width="33%"><img src="docs/screenshots/sidebar-active.png" alt="Two subagents running, each with a spinner, its current tool call, elapsed time and cost, above a collapsed idle summary" width="100%"></td>
+    <td width="33%"><img src="docs/screenshots/sidebar-git-diff.png" alt="One running subagent, git showing main with four changed files and totals, and diff listing an added and three modified files" width="100%"></td>
+    <td width="33%"><img src="docs/screenshots/sidebar-idle.png" alt="Twenty finished subagents listed as two-line rows with their duration and cost, git clean and no diff" width="100%"></td>
+  </tr>
+  <tr>
+    <td><sub><b>Active</b> — spinner, current tool call, elapsed, cost; idle rows already folded behind <code>▸ N idle</code>.</sub></td>
+    <td><sub><b>Git and diff</b> — branch, file count, <code>+adds −dels</code>, then per-file rows that wrap instead of clipping their counts.</sub></td>
+    <td><sub><b>Idle</b> — every finished agent keeps a two-line row with a fixed duration, so nothing grows after it ends.</sub></td>
+  </tr>
+</table>
+
+Captured in OpenCode `2.5.1` at a 200-column terminal, which is why the band is
+clamped to its widest.
+
 ## Requirements
 
 - OpenCode `2.5.x` (the plugin pins its type dependency to `2.5.1`)

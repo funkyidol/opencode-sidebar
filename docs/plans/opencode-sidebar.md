@@ -101,7 +101,7 @@ phases:
   - id: P03
     name: Data wiring with injected context
     depends_on: [P02]
-    phase_base: null
+    phase_base: f8199848aa141d654ae67f458a58b2846a3ef0dd
     scope:
       - src/data/session.ts
       - src/data/vcs.ts
@@ -116,7 +116,7 @@ phases:
       - The git summary takes branch from location.vcs.info(location) and counts from client.vcs.status, refreshing on vcs.branch.updated plus a fallback interval governed by a documented throttle window.
       - Diff rows default to the working copy from client.vcs.status, matching the research recommendation, and use client.session.diff only when options.diffSource is "session".
       - Refreshes coalesce, so two triggers inside one throttle window produce one client call and concurrent calls share one in-flight promise, asserted by call counts on the fake client.
-      - A rejected client promise or rejecting event handler yields an empty section state with an error flag and never throws out of the data layer, with tests covering rejection for both client methods.
+      - A rejected client promise or rejecting event handler yields an error flag for that section only, keeps the previous section data so the UI can mark it stale, and never throws out of the data layer, with tests covering rejection for both client methods plus a timeout for a client call that never settles.
       - Every subscription exposes a dispose function that removes the fake listeners, asserted in tests.
       - No module under src/data imports TUI or JSX code, so node --test covers it without a renderer.
     checks:
@@ -130,7 +130,7 @@ phases:
         cwd: /Users/kshitij/git/opencode-sidebar
         timeout_s: 300
         required: true
-    status: pending
+    status: verified
   - id: P04
     name: Subagent section and footer summary
     depends_on: [P03]
@@ -356,7 +356,9 @@ Ship `opencode-sidebar`, a TUI-only OpenCode plugin in this repo, that appends t
 
 ### P03
 
-- Not started.
+- 2026-12-11: verified, 2/2 checks (typecheck, 128 unit tests). `createSidebarData(deps, options)` with `getState`/`subscribe`/`refresh`/`dispose`, all dependencies injected so tests use fakes and an injected clock. Real client signatures confirmed against `@opencode/client` 2.5.1: `vcs.status` returns `{location, data: VcsFileStatus[]}`, `session.diff` resolves to a bare `FileDiffInfo[]`.
+- Review round 1 (changes requested) found a hung client wedging refresh forever, a failed fetch rendering as a confidently clean tree, unbounded subagent event commits, an untested dispose guard, and detached HEAD reporting the default branch. All fixed: per-call timeout, last-good data kept with an error flag, one commit per event burst, deep-frozen snapshots, `branch.default` no longer treated as current. Added the lifecycle tests that would have failed without the guards (dispose mid-flight, sibling listener isolation, nested freezing, detached HEAD).
+- Known integration seams for P04/P06: `deps.on` needs a cast from the host's generic `data.on`; `vcs.status({location: ctx.location})` must be checked against a live daemon; `diffSource: "session"` calls `session.diff` with no `from`/`to`, so it is a cumulative diff rather than one turn.
 
 ### P04
 

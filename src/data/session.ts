@@ -226,7 +226,9 @@ export function toSubagentInput(
   if (typeof created === "number" && Number.isFinite(created)) {
     input.startedAt = created
   }
-  const completed = readField(time, "completed")
+  // `Session.Info.time` has no `completed`: the last idle timestamp is the
+  // closest thing to a finish time for a subagent session.
+  const completed = readField(time, "completed") ?? readField(time, "idle")
   if (typeof completed === "number" && Number.isFinite(completed)) {
     input.completedAt = completed
   }

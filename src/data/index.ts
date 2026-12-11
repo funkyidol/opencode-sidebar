@@ -369,7 +369,19 @@ export function createSidebarData(
         // Same precedence as the family path: the host's `cost(id)` first, then
         // the session object's own field.
         const cost = sessionCost(session, input.id, info)
-        return cost === undefined ? input : { ...input, cost }
+        const time = readField(info, "time")
+        const startedAt = input.startedAt ?? readField(time, "created")
+        const completedAt =
+          input.completedAt ?? readField(time, "completed") ?? readField(time, "idle")
+        const next: SubagentInput = { ...input }
+        if (typeof cost === "number" && Number.isFinite(cost)) next.cost = cost
+        if (typeof startedAt === "number" && Number.isFinite(startedAt)) {
+          next.startedAt = startedAt
+        }
+        if (typeof completedAt === "number" && Number.isFinite(completedAt)) {
+          next.completedAt = completedAt
+        }
+        return next
       } catch {
         return input
       }

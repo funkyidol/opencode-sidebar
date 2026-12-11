@@ -150,3 +150,16 @@ Two independent read-only reviews covered derive/data and render/integration. Fi
 - **Small fixes**: `onCleanup` is registered before `subscribe` in every section; the per-child sync timestamp is read once; the coalescing flag is hoisted above the seed path that uses it; the footer test now asserts `3 files` rather than a bare `3`.
 
 Everything from both review rounds is now fixed. Not changed by design: multi-store support is gone (a route change disposes the previous store), and the demo fixture stays in the smoke pass path because the marker's `errors`, per-section row floors and `1m 05s` grep make an error-only or empty render fail.
+
+## Fix: finished rows no longer advance
+
+Reported symptom: an idle subagent's elapsed time kept increasing. Cause: `rowElapsed`
+used `now` whenever a completion timestamp was missing, and `Session.Info.time` has no
+`completed` field at all — only `created`, `updated`, `busy`, `idle`, `viewed`,
+`archived` — so every session-derived row was treated as still running.
+
+Now: only an `active` row reads the clock. A finished row renders its duration from
+`job.time.completed`, else the session's `time.idle`, and renders **nothing** when
+neither exists rather than a growing number or a `0s`. Job rows that omit start or
+completion inherit both from their child session. Covered by four `rowElapsed` tests,
+including a 12-day clock jump that must not change the value.

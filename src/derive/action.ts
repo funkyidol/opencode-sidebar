@@ -200,7 +200,9 @@ export function formatElapsed(
  * misleading `0s`.
  */
 export function rowElapsed(
-  input: { startedAt?: number; completedAt?: number } | undefined,
+  input:
+    | { startedAt?: number; completedAt?: number; group?: string }
+    | undefined,
   fallbackStart: number | undefined,
   now: number,
 ): string {
@@ -209,9 +211,16 @@ export function rowElapsed(
       ? input.startedAt
       : fallbackStart
   if (typeof started !== "number" || !Number.isFinite(started)) return ""
+
+  const active = input?.group === "active"
+  // Only a running row advances with the clock. A finished row with no recorded
+  // completion shows nothing: a number that keeps growing is a lie.
   const end =
-    typeof input?.completedAt === "number" && Number.isFinite(input.completedAt)
-      ? input.completedAt
-      : now
+    active
+      ? now
+      : typeof input?.completedAt === "number" && Number.isFinite(input.completedAt)
+        ? input.completedAt
+        : Number.NaN
+  if (!Number.isFinite(end)) return ""
   return formatElapsed(started, end)
 }

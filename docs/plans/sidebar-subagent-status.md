@@ -58,6 +58,9 @@ phases:
       - src/data/jobs.ts
       - src/data/session.ts
       - src/data/index.ts
+      - docs/notes/verification.md
+      - src/data/index.ts
+      - docs/notes/verification.md
       - tests/jobs.test.ts
       - tests/refresh.test.ts
     acceptance:
@@ -143,6 +146,7 @@ phases:
     scope:
       - src/data/jobs.ts
       - src/data/index.ts
+      - docs/notes/verification.md
       - src/derive/subagents.ts
       - src/sections/subagents.tsx
       - tests/jobs.test.ts
@@ -213,6 +217,8 @@ phases:
       - src/derive/columns.ts
       - src/data/jobs.ts
       - src/data/session.ts
+      - src/data/index.ts
+      - docs/notes/verification.md
       - src/sections/subagents.tsx
       - src/sections/git.tsx
       - src/sections/diff.tsx
@@ -229,6 +235,39 @@ phases:
       - Diff rows wrap the file path onto a second line before ellipsizing, with the add and delete counts kept whole and visible on the second line.
       - The git section header wraps the branch and counts onto a second line before ellipsizing, and a clean or error state still renders as it does today.
       - Every rendered line stays inside the band width at 16, 24 and 44 columns, and the marker row counts match the lines actually drawn.
+    checks:
+      - id: typecheck
+        command: npx tsc --noEmit -p tsconfig.json
+        cwd: /Users/kshitij/git/opencode-sidebar
+        timeout_s: 180
+        required: true
+      - id: unit
+        command: node --test tests/
+        cwd: /Users/kshitij/git/opencode-sidebar
+        timeout_s: 300
+        required: true
+      - id: smoke
+        command: EXPECT_SECTIONS=subagents,footer,git,diff bash scripts/smoke.sh
+        cwd: /Users/kshitij/git/opencode-sidebar
+        timeout_s: 600
+        required: true
+    status: blocked
+  - id: P08
+    name: Finished rows must not advance
+    depends_on: [P07]
+    phase_base: 4027578922c49d171a5d9a9f1cc54f2bd63ac038
+    scope:
+      - src/derive/action.ts
+      - src/data/session.ts
+      - src/data/index.ts
+      - tests/action.test.ts
+      - docs/notes/verification.md
+    acceptance:
+      - Only an active row advances with the clock; a finished row shows a fixed duration or nothing.
+      - A finished row with no completion timestamp renders no elapsed cell, instead of a number that keeps growing or a misleading 0s.
+      - Completion is taken from the job payload when present, otherwise from the session's last idle timestamp, because Session.Info.time has no completed field.
+      - A job row that omits start or completion inherits them from its child session.
+      - Tests cover a fixed duration across a large clock jump, a missing completion, the active case, and the session/job plumbing.
     checks:
       - id: typecheck
         command: npx tsc --noEmit -p tsconfig.json

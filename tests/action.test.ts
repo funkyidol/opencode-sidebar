@@ -375,12 +375,23 @@ describe("rowElapsed", () => {
   })
 
   test("a live row measures start to now", () => {
-    assert.equal(rowElapsed({ startedAt: 1_000 }, undefined, 43_000), "42s")
+    assert.equal(rowElapsed({ startedAt: 1_000, group: "active" }, undefined, 43_000), "42s")
   })
 
   test("the action start is only a fallback", () => {
-    assert.equal(rowElapsed({}, 1_000, 43_000), "42s")
-    assert.equal(rowElapsed({ startedAt: 2_000 }, 1_000, 43_000), "41s")
+    assert.equal(rowElapsed({ group: "active" }, 1_000, 43_000), "42s")
+    assert.equal(rowElapsed({ startedAt: 2_000, group: "active" }, 1_000, 43_000), "41s")
+  })
+
+  test("a finished row never advances with the clock", () => {
+    const row = { startedAt: 1_000, group: "idle" }
+    assert.equal(rowElapsed(row, undefined, 43_000), "", "no completion means no number")
+    assert.equal(rowElapsed({ ...row, completedAt: 66_000 }, undefined, 43_000), "1m 05s")
+    assert.equal(
+      rowElapsed({ ...row, completedAt: 66_000 }, undefined, 999_999_999),
+      "1m 05s",
+      "a fixed duration must not grow",
+    )
   })
 
   test("no start time means no cell, not 0s", () => {

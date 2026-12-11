@@ -1,18 +1,26 @@
 /**
- * P01 spike: package skeleton and load proof.
+ * OpenCode sidebar plugin.
  *
- * This module intentionally does no derivation and renders no real sidebar
- * content. It registers exactly one marker section on `sidebar.content` so the
- * smoke harness can observe the load path end to end:
+ * Replaces the P01 spike with the real shell: one data store per routed session,
+ * a single ordered registration table, and the first two contributions —
+ * `subagents` on `sidebar.content` and `footer` on `sidebar.footer`.
  *
- *  - the host transformed this TSX file and resolved `@opencode/plugin/tui`
- *  - `setup` ran with a working slot API (`typeof ctx.ui.slot`)
- *  - which slot paths were claimed
- *  - whether the slot `render` function ever ran in a headless pseudo-tty
+ * Registration table (`SECTIONS`):
+ *  - order is stable and is the order the marker records
+ *  - `enabled` is the only toggle rule, so P05's git and diff sections reuse it
+ *  - one append per section, one kept unregister function per append
  *
- * Findings are written to the marker file (default `.smoke/marker.json`,
- * overridable with `OPENCODE_SIDEBAR_MARKER`) and documented in
- * `docs/notes/plugin-loading.md`. Real sections land in P04+.
+ * Data: `createSidebarData` is built lazily per `sessionID`, because the slot
+ * input can change while the plugin lives. Every store is disposed on teardown.
+ * `ctx.data.on` is cast because the host's `on` is generic over event types,
+ * narrower than the injected `SidebarDeps["on"]` contract.
+ *
+ * The marker file (default `.smoke/marker.json`, overridable through
+ * `OPENCODE_SIDEBAR_MARKER`) is written at registration time with the section
+ * ids in registration order, so a headless run proves coverage without relying
+ * on a render. Render invocations only bump a counter; the marker is rewritten
+ * on the first render (and sparsely after) so the harness can observe
+ * `render: true`.
  */
 
 import { mkdirSync, writeFileSync } from "node:fs"
@@ -20,36 +28,95 @@ import { dirname, resolve } from "node:path"
 
 import { Plugin } from "@opencode/plugin/tui"
 
+import {
+  createSidebarData,
+  type SidebarData,
+  type SidebarDeps,
+} from "./data/index.ts"
+import { parseOptions, type SidebarOptions } from "./derive/options.ts"
+import { FooterSection } from "./sections/footer.tsx"
+import { SubagentsSection } from "./sections/subagents.tsx"
+
 /** Stable plugin id; the live config and the smoke harness rely on it. */
 const PLUGIN_ID = "opencode-sidebar"
 
-/** Stable id of the spike's single slot claim. */
-const MARKER_SECTION_ID = "opencode-sidebar.marker"
+/** Width used when the renderer does not report a usable one. */
+const DEFAULT_WIDTH = 80
 
 const MARKER_PATH = resolve(
   process.env.OPENCODE_SIDEBAR_MARKER ?? ".smoke/marker.json",
 )
 
 type Marker = {
-  readonly id: string
-  readonly loaded: boolean
-  readonly slot: string
-  readonly slots: string[]
-  readonly sections: string[]
-  readonly render: boolean
-  readonly renders: number
-  readonly pid: number
+  id: string
+  loaded: boolean
+  slot: string
+  slots: string[]
+  sections: string[]
+  render: boolean
+  renders: number
+  pid: number
 }
+
+/** Everything a section render needs; the shell owns store and width access. */
+type SectionContext = {
+  readonly store: SidebarData
+  readonly options: SidebarOptions
+  readonly width: () => number
+}
+
+type SectionSpec = {
+  /** Short id recorded in the marker and compared by `EXPECT_SECTIONS`. */
+  readonly id: string
+  /** Slot to append to. Exactly one claim per section. */
+  readonly slot: "sidebar.content" | "sidebar.footer"
+  /** The single toggle rule. P05 reuses it for git and diff. */
+  readonly enabled: (options: SidebarOptions) => boolean
+  readonly render: (context: SectionContext) => unknown
+}
+
+/**
+ * Registration order is the marker order.
+ *
+ * The footer is always registered (it summarises whichever sections are on),
+ * and it sits before the P05 git and diff sections so the combined expectation
+ * stays `subagents,footer,git,diff`. P05 appends its specs here, after footer.
+ */
+const SECTIONS: readonly SectionSpec[] = [
+  {
+    id: "subagents",
+    slot: "sidebar.content",
+    enabled: (options) => options.subagents,
+    render: ({ store, options, width }) => (
+      <SubagentsSection
+        store={store}
+        maxRows={options.maxSubagents}
+        width={width}
+      />
+    ),
+  },
+  {
+    id: "footer",
+    slot: "sidebar.footer",
+    enabled: () => true,
+    render: ({ store, width }) => (
+      <FooterSection store={store} width={width} />
+    ),
+  },
+]
 
 export default Plugin.define({
   id: PLUGIN_ID,
   setup(context) {
-    const marker = {
-      id: MARKER_SECTION_ID,
+    // Parsed once, at setup; sections never re-parse.
+    const options = parseOptions(context.options)
+
+    const marker: Marker = {
+      id: PLUGIN_ID,
       loaded: true,
       slot: typeof context.ui.slot,
-      slots: [] as string[],
-      sections: [] as string[],
+      slots: [],
+      sections: [],
       render: false,
       renders: 0,
       pid: process.pid,
@@ -64,25 +131,79 @@ export default Plugin.define({
       }
     }
 
+    /**
+     * Terminal width, read defensively: `CliRenderer.width` is the host's
+     * current column count. Falls back to a documented default rather than
+     * returning an unbounded line.
+     */
+    const rendererWidth = (): number => {
+      try {
+        const value = (context.renderer as unknown as { width?: unknown }).width
+        if (typeof value === "number" && Number.isFinite(value) && value > 0) {
+          return Math.floor(value)
+        }
+      } catch {
+        // A throwing getter falls through to the default.
+      }
+      return DEFAULT_WIDTH
+    }
+
+    /**
+     * The only render-time side effect: bump the counter, and rewrite the marker
+     * on the first render so the smoke harness can observe `render: true`.
+     * Later writes are sparse, so a hot slot cannot become a write storm.
+     */
+    const noteRender = () => {
+      marker.renders += 1
+      marker.render = true
+      if (marker.renders === 1 || marker.renders % 50 === 0) writeMarker()
+    }
+
+    // Structurally assignable to SidebarDeps; `on` needs the documented cast.
+    const deps: Omit<SidebarDeps, "sessionID"> = {
+      session: context.data.session,
+      vcs: context.data.location.vcs,
+      client: context.client,
+      on: context.data.on as SidebarDeps["on"],
+      location: context.location ?? context.data.location.default(),
+    }
+
+    const stores = new Map<string, SidebarData>()
+    const storeFor = (sessionID: string): SidebarData => {
+      const existing = stores.get(sessionID)
+      if (existing) return existing
+      const store = createSidebarData({ ...deps, sessionID }, options)
+      stores.set(sessionID, store)
+      return store
+    }
+
     const unregister: Array<() => void> = []
 
-    // One append, one section, one kept unregister function.
-    unregister.push(
-      context.ui.slot({
-        append: "sidebar.content",
-        render: () => {
-          marker.renders += 1
-          marker.render = true
-          // First render proves observability; later writes stay bounded so a
-          // hot slot cannot turn into a write storm.
-          if (marker.renders === 1 || marker.renders % 50 === 0) writeMarker()
-          return <text>sidebar spike renders={marker.renders}</text>
-        },
-      }),
-    )
-    marker.slots.push("sidebar.content")
-    marker.sections.push(MARKER_SECTION_ID)
+    for (const spec of SECTIONS) {
+      if (!spec.enabled(options)) continue
+      const render = (input: { sessionID: string }) => {
+        noteRender()
+        return spec.render({
+          store: storeFor(input.sessionID),
+          options,
+          width: rendererWidth,
+        })
+      }
+      // Literal paths, so each claim matches one SlotClaim variant; the toggle
+      // rule above stays the single place a section is skipped.
+      if (spec.slot === "sidebar.content") {
+        unregister.push(
+          context.ui.slot({ append: "sidebar.content", render }),
+        )
+      } else {
+        unregister.push(context.ui.slot({ append: "sidebar.footer", render }))
+      }
+      marker.sections.push(spec.id)
+      if (!marker.slots.includes(spec.slot)) marker.slots.push(spec.slot)
+    }
 
+    // Registration-time write: section ids are final from here on, so a
+    // headless run proves coverage even when nothing renders.
     writeMarker()
 
     return () => {
@@ -93,6 +214,14 @@ export default Plugin.define({
           // Teardown must be best-effort.
         }
       }
+      for (const store of stores.values()) {
+        try {
+          store.dispose()
+        } catch {
+          // A hostile store must not make teardown throw.
+        }
+      }
+      stores.clear()
       writeMarker()
     }
   },

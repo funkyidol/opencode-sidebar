@@ -134,7 +134,7 @@ phases:
   - id: P04
     name: Subagent section and footer summary
     depends_on: [P03]
-    phase_base: null
+    phase_base: 6183f2f7a503d47ac569c82ee0d602de18aadeec
     scope:
       - src/sections/subagents.tsx
       - src/sections/footer.tsx
@@ -165,7 +165,7 @@ phases:
         cwd: /Users/kshitij/git/opencode-sidebar
         timeout_s: 600
         required: true
-    status: pending
+    status: verified
   - id: P05
     name: Git and diff sections with width budget
     depends_on: [P04]
@@ -362,7 +362,9 @@ Ship `opencode-sidebar`, a TUI-only OpenCode plugin in this repo, that appends t
 
 ### P04
 
-- Not started.
+- 2026-12-11: verified, 3/3 checks (typecheck, 141 unit tests, smoke with `EXPECT_SECTIONS=subagents,footer`). `src/tui.tsx` is now the real plugin shell: options parsed once, one data store per routed session (lazily created, disposed on teardown), a single ordered `SECTIONS` table where one `enabled` field owns each toggle, and section ids written to the marker at registration, not render.
+- Subagent section renders header, bounded rows with depth, agent, cost and status, an overflow count, an empty placeholder and a distinct error line so a failed fetch cannot masquerade as "no subagents". Footer is one truncated line: branch, changed count, totals and an error marker.
+- `solid-js` shim has no `For`/`Show`, so sections use `.map` and ternaries; no `env.d.ts` change was needed.
 
 ### P05
 

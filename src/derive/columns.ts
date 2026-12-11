@@ -211,19 +211,123 @@ export function renderColumns(
 }
 
 /**
+ * Braille spinner frames.
+ *
+ * A frame per active row, offset by that row's position among the active rows,
+ * so a list of running subagents does not pulse in lockstep. The component owns
+ * the tick; this module only maps a tick onto a frame, which keeps it pure and
+ * testable without a renderer.
+ */
+export const SPINNER_FRAMES = [
+  "⠋",
+  "⠙",
+  "⠹",
+  "⠸",
+  "⠼",
+  "⠴",
+  "⠦",
+  "⠧",
+  "⠇",
+  "⠏",
+] as const
+
+/**
+ * Frame for one tick and one active-row index.
+ *
+ * `tick` is a monotonic counter owned by the section; `index` is the position of
+ * the row among the active rows (0 for the first, 1 for the second, ...).
+ * Malformed values degrade to frame 0 instead of throwing, and a negative tick
+ * wraps like any other so the result is always a real frame.
+ */
+export function spinnerFrame(tick: number, index = 0): string {
+  const step =
+    typeof tick === "number" && Number.isFinite(tick) ? Math.floor(tick) : 0
+  const offset =
+    typeof index === "number" && Number.isFinite(index) ? Math.floor(index) : 0
+  const count = SPINNER_FRAMES.length
+  return SPINNER_FRAMES[(((step + offset) % count) + count) % count]
+}
+
+/** Row plus the live cells the active layout needs. */
+export type SubagentRowView = Partial<SubagentRow> & {
+  /** Current action label; only drawn for an active row. */
+  readonly action?: string
+  /** Pre-formatted elapsed time; only drawn for an active row. */
+  readonly elapsed?: string
+}
+
+export type SubagentRowOptions = {
+  /** Monotonic spinner tick; only read for an active row. */
+  readonly tick?: number
+  /** Position among the active rows, so spinners do not pulse together. */
+  readonly index?: number
+}
+
+/**
+ * Whether a row is live work.
+ *
+ * Rows built by the data layer carry `group`; rows from an older snapshot only
+ * have `running`, which is treated as active so a legacy row still spins.
+ */
+export function isActiveSubagentRow(
+  row: Partial<SubagentRow> | undefined,
+): boolean {
+  if (!row || typeof row !== "object") return false
+  if (row.group !== undefined) return row.group === "active"
+  return row.running === true
+}
+
+/** Left-aligned cell padded with spaces to exactly `width` columns. */
+function padCell(text: string, width: number): string {
+  return `${text}${" ".repeat(Math.max(0, width - displayWidth(text)))}`
+}
+
+/**
+ * The flexible cell of an active row: title, then action, inside `width`.
+ *
+ * The title is the row's identity and the action is what it is doing, so the
+ * room is split: the action never takes more than half of the usable width and
+ * the title gets the rest. Either may be truncated; the result is padded to the
+ * cell so the protected numerics stay right-aligned. With no action this is the
+ * same single shrinking title cell as a non-active row.
+ */
+function flexibleCells(title: string, action: string, width: number): string {
+  if (width <= 0) return ""
+  if (action.length === 0) return padCell(truncate(title, width), width)
+  const gap = 1
+  const room = Math.max(0, width - gap)
+  const actionWidth = Math.min(
+    displayWidth(action),
+    Math.max(1, Math.floor(room / 2)),
+  )
+  const titleWidth = Math.max(0, room - actionWidth)
+  const head = titleWidth > 0 ? truncate(title, titleWidth) : ""
+  const tail = truncate(action, actionWidth)
+  return padCell(head.length > 0 ? `${head} ${tail}` : tail, width)
+}
+
+/**
  * One subagent row: depth indentation, agent, then the title as the shrinkable
  * cell and cost and status as protected numeric cells.
  *
- * Routed through `renderColumns` so the same budget rule applies as the git and
- * diff sections: at depth 3 in a 24-column band the status and cost survive and
- * the title is what truncates. The indentation is clamped so a very deep tree
- * cannot push every other cell off the row.
+ * An active row gains a braille spinner before the agent and, after the title,
+ * the current action and elapsed time: `spinner title action elapsed cost
+ * status`. Elapsed joins cost and status as a protected numeric; the action and
+ * the title are the only cells that shrink, and both are cut inside the column
+ * budget, so no row can be wider than the band it is drawn in.
+ *
+ * Non-active rows keep the exact layout `renderColumns` produced before, and the
+ * indentation is clamped so a very deep tree cannot push every other cell off.
  */
 export function renderSubagentRow(
-  row: Partial<SubagentRow> | undefined,
+  row: SubagentRowView | undefined,
   available: number,
+  options: SubagentRowOptions = {},
 ): string {
-  const cap = Math.max(0, columns(available) - RESERVE)
+  const width = columns(available)
+  const cap = Math.max(0, width - RESERVE)
+  if (cap === 0) return ""
+
   const depth =
     typeof row?.depth === "number" && Number.isFinite(row.depth) && row.depth > 0
       ? Math.floor(row.depth)
@@ -235,8 +339,47 @@ export function renderSubagentRow(
   const title = typeof row?.title === "string" ? row.title : ""
   const cost = typeof row?.cost === "string" ? row.cost : ""
   const status = typeof row?.status === "string" ? row.status : ""
-  return renderColumns(
-    { prefix: `${indent}${agent} `, path: title, numerics: [cost, status] },
-    available,
+
+  if (!isActiveSubagentRow(row)) {
+    return renderColumns(
+      { prefix: `${indent}${agent} `, path: title, numerics: [cost, status] },
+      available,
+    )
+  }
+
+  const spinner = `${spinnerFrame(options?.tick ?? 0, options?.index ?? 0)} `
+  const action = typeof row?.action === "string" ? row.action : ""
+  const elapsed = typeof row?.elapsed === "string" ? row.elapsed : ""
+  const prefix = `${indent}${spinner}${agent} `
+  const numerics = elapsed.length > 0 ? [elapsed, cost, status] : [cost, status]
+
+  const prefixWidth = displayWidth(prefix)
+  if (prefixWidth >= cap) return truncate(prefix, cap)
+
+  const remaining = cap - prefixWidth
+  const budget = budgetFor(
+    remaining,
+    numerics.map((value) => displayWidth(value)),
   )
+
+  if (budget.path === 0) {
+    // The numerics alone do not fit after the prefix: the prefix is dropped
+    // before any count is clipped, so the live figures survive a narrow band.
+    const joined = numerics.join(" ")
+    if (displayWidth(joined) <= remaining) return `${prefix}${joined}`
+    if (displayWidth(joined) <= cap) return joined
+    // Numeric cells are all-or-nothing at the very narrow end: drop whole cells
+    // before clipping one. Status goes first (the spinner already says the row
+    // is running), cost next, and elapsed is the last thing standing.
+    for (let keep = numerics.length - 1; keep > 0; keep -= 1) {
+      const candidate = numerics.slice(0, keep).join(" ")
+      if (displayWidth(candidate) <= cap) return candidate
+    }
+    return trailing(numerics, cap)
+  }
+
+  const cell = flexibleCells(title, action, budget.path)
+  const body =
+    numerics.length > 0 ? `${cell} ${numerics.join(" ")}` : cell
+  return truncate(`${prefix}${body}`, cap)
 }

@@ -1,7 +1,14 @@
 import assert from "node:assert/strict"
 import { describe, test } from "node:test"
 
-import { bandWidth, columnBudget, renderColumns, renderSubagentRow } from "../src/derive/columns.ts"
+import {
+  SPINNER_FRAMES,
+  bandWidth,
+  columnBudget,
+  renderColumns,
+  renderSubagentRow,
+  spinnerFrame,
+} from "../src/derive/columns.ts"
 import { displayWidth } from "../src/derive/text.ts"
 
 // The widths the sidebar has to survive: a narrow band, a typical split pane,
@@ -216,5 +223,115 @@ describe("renderSubagentRow", () => {
     assert.ok(line.includes("review"), JSON.stringify(line))
     assert.equal(renderSubagentRow(undefined, 24).trim(), "")
     assert.equal(renderSubagentRow(deep, Number.NaN), "")
+  })
+})
+
+describe("spinnerFrame", () => {
+  const frames = SPINNER_FRAMES as readonly string[]
+
+  test("frame selection is pure and deterministic for a given tick and index", () => {
+    for (const tick of [0, 1, 7, 100]) {
+      for (const index of [0, 1, 2, 5]) {
+        const first = spinnerFrame(tick, index)
+        assert.equal(first, spinnerFrame(tick, index))
+        assert.ok(frames.includes(first), `tick=${tick} index=${index} got=${first}`)
+      }
+    }
+    assert.equal(spinnerFrame(0, 0), frames[0])
+    assert.equal(spinnerFrame(1, 0), frames[1])
+    assert.equal(spinnerFrame(frames.length, 0), frames[0], "the tick wraps")
+  })
+
+  test("the index offsets rows so a list does not pulse in lockstep", () => {
+    const offsets = [0, 1, 2, 3].map((index) => spinnerFrame(5, index))
+    assert.equal(new Set(offsets).size, offsets.length)
+    for (const index of [0, 1, 2]) {
+      assert.notEqual(spinnerFrame(5, index), spinnerFrame(6, index))
+    }
+  })
+
+  test("malformed values degrade to a real frame instead of throwing", () => {
+    assert.equal(spinnerFrame(Number.NaN, 0), frames[0])
+    assert.equal(spinnerFrame(Number.POSITIVE_INFINITY, 0), frames[0])
+    assert.equal(spinnerFrame(2, Number.NaN), frames[2])
+    assert.equal(spinnerFrame(-1, 0), frames[frames.length - 1])
+  })
+})
+
+describe("renderSubagentRow active layout", () => {
+  const ACTION = "edit src/components/sidebar/very/deeply/nested/component.tsx"
+  const ELAPSED = "1m 05s"
+  const live = {
+    id: "ses_live",
+    depth: 3,
+    title: "a very long subagent title that cannot possibly fit on one row",
+    agent: "build",
+    cost: "$0.05",
+    status: "run",
+    group: "active" as const,
+    action: ACTION,
+    elapsed: ELAPSED,
+  }
+  const WIDTHS = [16, 24, 44] as const
+
+  test("the spinner, action and elapsed fit at 16, 24 and 44 columns", () => {
+    for (const columns of WIDTHS) {
+      const line = renderSubagentRow(live, columns, { tick: 3, index: 0 })
+      assert.ok(
+        displayWidth(line) <= columns,
+        `width=${columns} got=${JSON.stringify(line)}`,
+      )
+      assert.equal(line.includes("\n"), false, `width=${columns}`)
+      assert.ok(line.includes(ELAPSED), `width=${columns} lost elapsed: ${JSON.stringify(line)}`)
+      assert.ok(line.includes("$0.05"), `width=${columns} lost cost: ${JSON.stringify(line)}`)
+      assert.equal(line, renderSubagentRow(live, columns, { tick: 3, index: 0 }))
+    }
+  })
+
+  test("a wide row keeps the spinner, the action cell and the elapsed tail", () => {
+    const line = renderSubagentRow(live, 44, { tick: 3, index: 0 })
+    assert.ok(
+      line.includes(spinnerFrame(3, 0)),
+      `expected the tick 3 frame: ${JSON.stringify(line)}`,
+    )
+    assert.ok(line.includes("edit"), `action missing: ${JSON.stringify(line)}`)
+    assert.ok(line.endsWith(`${ELAPSED} $0.05 run`), JSON.stringify(line))
+    // The title and the action are the cells that give way; the action is cut.
+    assert.ok(line.includes("…"), `expected truncation: ${JSON.stringify(line)}`)
+  })
+
+  test("the active index picks a different frame for the second live row", () => {
+    const first = renderSubagentRow(live, 44, { tick: 0, index: 0 })
+    const second = renderSubagentRow(live, 44, { tick: 0, index: 1 })
+    assert.ok(first.includes(spinnerFrame(0, 0)), JSON.stringify(first))
+    assert.ok(second.includes(spinnerFrame(0, 1)), JSON.stringify(second))
+    assert.notEqual(first, second)
+  })
+
+  test("a non-active row never carries a spinner", () => {
+    const idle = { depth: 1, title: "review", agent: "explore", cost: "$0.01", status: "idle", group: "idle" as const }
+    const failed = { ...idle, status: "err", group: "failed" as const }
+    for (const row of [idle, failed]) {
+      for (const columns of WIDTHS) {
+        const line = renderSubagentRow(row, columns, { tick: 5, index: 2 })
+        for (const frame of SPINNER_FRAMES) {
+          assert.equal(
+            line.includes(frame),
+            false,
+            `width=${columns} leaked the spinner: ${JSON.stringify(line)}`,
+          )
+        }
+        assert.ok(line.includes("$0.01"), `width=${columns} lost cost`)
+      }
+    }
+  })
+
+  test("an active row without an action is still bounded and keeps elapsed", () => {
+    const quiet = { ...live, action: "", elapsed: "12s" }
+    for (const columns of WIDTHS) {
+      const line = renderSubagentRow(quiet, columns, { tick: 1, index: 0 })
+      assert.ok(displayWidth(line) <= columns, `width=${columns} got=${JSON.stringify(line)}`)
+      assert.ok(line.includes("12s"), `width=${columns} lost elapsed`)
+    }
   })
 })

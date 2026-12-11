@@ -75,7 +75,7 @@ phases:
   - id: P03
     name: Active-first rendering with spinner and collapsed idle
     depends_on: [P02]
-    phase_base: null
+    phase_base: 830d8fd066ebf660708154b404cbe82d9eed4ca3
     scope:
       - src/sections/subagents.tsx
       - src/derive/columns.ts
@@ -97,7 +97,7 @@ phases:
         cwd: /Users/kshitij/git/opencode-sidebar
         timeout_s: 300
         required: true
-    status: pending
+    status: verified
   - id: P04
     name: Integration, marker evidence and verification
     depends_on: [P03]
@@ -207,7 +207,8 @@ Turn the subagent section from a flat list into a live view: active subagents at
 
 ### P03
 
-- Not started.
+- 2026-12-11: verified, 2/2 checks (typecheck, 239 tests). Braille spinner advancing on a 100 ms interval that only exists while a row is active, per-row frame offset, action and elapsed in the active row, and a `▸ N idle` collapse row when something is running. The tick writes its own signal and never re-subscribes to the store.
+- Layout note: below ~20 columns the row drops whole protected cells from the right (status, then cost) rather than clipping a value; title and action share the flexible remainder, which is visibly tight at 44 columns and is worth tuning after the interactive look.
 
 ### P04
 

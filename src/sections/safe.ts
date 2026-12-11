@@ -2,10 +2,16 @@
  * Failure isolation for a single sidebar section.
  *
  * The data layer already keeps every fetch failure inside its own section. What
- * is left is a section *rendering* badly: a malformed snapshot, an unexpected
- * shape, a bug in one formatter. A section must not be able to take the whole
- * sidebar down with it, so every claim renders through `safeRender` and a throw
- * becomes one muted error row while the sibling sections keep drawing.
+ * is left is a section *constructing* badly: a malformed snapshot, an unexpected
+ * shape, a bug in one formatter. Every claim renders through `safeRender`, so a
+ * throw during element construction becomes one muted error row while the
+ * sibling sections keep drawing.
+ *
+ * Scope limit, stated plainly: this guards construction, not later reactive
+ * updates. A throw from inside a Solid accessor runs in the host's own update
+ * effect, outside this call stack, and no wrapper here can catch it. Sections
+ * therefore keep their accessors total (hostile input degrades, never throws),
+ * and this is the second line of defence, not the first.
  *
  * Kept free of JSX and of `solid-js` so it is unit-testable under `node --test`;
  * `src/tui.tsx` supplies the element for the error row.

@@ -89,6 +89,11 @@ type Marker = {
    */
   active: number
   frame: number
+  /**
+   * Per-section error strings from the last render. A smoke run that reports
+   * errors is a failed fetch dressed up as a working section.
+   */
+  errors: Record<string, string>
   disposed?: boolean
 }
 
@@ -103,6 +108,8 @@ type SectionContext = {
   readonly store: SidebarData
   readonly options: SidebarOptions
   readonly width: () => number
+  /** Report the spinner tick count so the marker can prove the tick advanced. */
+  readonly onFrame: (ticks: number) => void
 }
 
 type SectionSpec = {
@@ -141,8 +148,9 @@ const SECTIONS: readonly SectionSpec[] = [
       frame: spinnerTicks(),
     }),
 
-    render: ({ store, options, width }) => (
+    render: ({ store, options, width, onFrame }) => (
       <SubagentsSection
+        onFrame={onFrame}
         store={store}
         maxRows={options.maxSubagents}
         width={width}
@@ -223,6 +231,7 @@ export default Plugin.define({
       pid: process.pid,
       width: width(),
       rendered: { subagents: 0, git: 0, diff: 0, footer: 0 },
+      errors: {},
       active: 0,
       frame: 0,
     }
@@ -247,6 +256,25 @@ export default Plugin.define({
      * cannot become a write storm. This only ever runs with a marker path, i.e.
      * under the harness.
      */
+    /** Record the snapshot's error flags: a failed fetch must not look healthy. */
+    const noteErrors = (state: SidebarState) => {
+      const next: Record<string, string> = {}
+      for (const [section, message] of Object.entries(state.errors)) {
+        if (typeof message === "string" && message.length > 0) next[section] = message
+      }
+      marker.errors = next
+    }
+
+    /**
+     * Record a spinner tick and flush it while the run is still live. Waiting for
+     * teardown to write the frame would make `frame > 0` a lie about drawing.
+     */
+    const noteFrame = (ticks: number) => {
+      if (!Number.isFinite(ticks) || ticks <= marker.frame) return
+      marker.frame = Math.floor(ticks)
+      if (marker.frame % 10 === 0) writeMarker()
+    }
+
     const noteRender = (
       sectionID: SectionID,
       lineCount: number,
@@ -293,7 +321,8 @@ export default Plugin.define({
           () => {
             const state = store.getState()
             noteRender(spec.id, spec.rows(state, options), spec.evidence?.(state, options))
-            return spec.render({ store, options, width })
+            noteErrors(state)
+            return spec.render({ store, options, width, onFrame: noteFrame })
           },
 
           (error) => (

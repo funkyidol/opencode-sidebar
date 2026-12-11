@@ -770,12 +770,12 @@ describe("session stores", () => {
     assert.equal(h.listenerCount(), 0)
   })
 
-  test("the store map stays bounded as sessions churn", () => {
+  test("a route change leaves exactly one live store", () => {
     const h = harness()
     const stores = createSessionStores(h.deps, parseOptions(undefined))
     for (let index = 0; index < 30; index += 1) stores.storeFor(`ses_${index}`)
 
-    assert.ok(stores.size() <= 8, `size=${stores.size()}`)
+    assert.equal(stores.size(), 1, `size=${stores.size()}`)
     assert.ok(h.listenerCount() <= 3, `listeners=${h.listenerCount()}`)
     stores.dispose()
   })
@@ -799,6 +799,40 @@ const RUNNING_TOOL_MESSAGES = [
 ]
 
 const ACTION = { ses_child: { label: "read src/a.ts", startedAt: 102 } }
+
+describe("stale commit protection", () => {
+  test("an execution event during an in-flight refresh is not reverted", async () => {
+    const h = harness()
+    let resolveVcs: (value: unknown) => void = () => {}
+    h.state.vcsDeferred = {
+      promise: new Promise<unknown>((resolve) => {
+        resolveVcs = resolve
+      }),
+      resolve: (value) => resolveVcs(value),
+    }
+
+    const data = build(h)
+    const before = data.getState().subagents.rows[0]
+    assert.equal(before.group, "idle")
+
+    const pending = data.refresh()
+    // The child starts running while git/diff are still in flight.
+    h.setStatus("ses_child", "running")
+    h.emit("session.execution.started", { data: { sessionID: "ses_child" } })
+    await h.flush()
+    assert.equal(data.getState().subagents.rows[0].group, "active")
+
+    // The slow fetch settles with a snapshot computed before the event.
+    h.state.vcsDeferred.resolve(h.state.vcsPayload)
+    await pending
+    assert.equal(
+      data.getState().subagents.rows[0].group,
+      "active",
+      "the late commit must not revert a live row to idle",
+    )
+    data.dispose()
+  })
+})
 
 describe("job cost join", () => {
   test("a job row carries the child session cost and start time", async () => {

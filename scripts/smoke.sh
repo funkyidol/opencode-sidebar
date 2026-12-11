@@ -80,7 +80,9 @@ RENDER_WAIT="${SMOKE_RENDER_WAIT:-20}"
 KILL_WINDOW="${SMOKE_KILL_WINDOW:-45}"
 COLS="${SMOKE_COLS:-200}"
 ROWS="${SMOKE_ROWS:-50}"
-EXPECT_SECTIONS="${EXPECT_SECTIONS:-}"
+# Every shipped section, so a plain `bash scripts/smoke.sh` still proves coverage
+# instead of certifying whatever the plugin happens to claim.
+EXPECT_SECTIONS="${EXPECT_SECTIONS:-subagents,footer,git,diff}"
 EXPECT_SLOT="${EXPECT_SLOT:-sidebar.content}"
 
 PLUGIN_ERROR_PATTERNS='failed to load plugin|plugin load failed|error loading plugin|cannot find module|ERR_MODULE_NOT_FOUND|syntaxerror|uncaught exception'
@@ -152,6 +154,20 @@ if (!Array.isArray(marker.slots) || !marker.slots.includes(expectSlot)) {
 }
 if (!Array.isArray(marker.sections) || marker.sections.length === 0) {
   fail(`no-sections got=${JSON.stringify(marker.sections)}`)
+}
+// A section that reports an error is a failed fetch, not a working section.
+if (marker.errors && typeof marker.errors === "object") {
+  const failed = Object.entries(marker.errors).filter(([, value]) => typeof value === "string")
+  if (failed.length > 0) {
+    fail(`sections-reported-errors ${failed.map(([key]) => key).join(",")}`)
+  }
+}
+// Headers alone are not a rendering: git and diff must draw at least one change
+// row, and the subagent section its active block plus the collapsed summary.
+const floors = { subagents: 3, git: 2, diff: 2, footer: 1 }
+for (const [id, floor] of Object.entries(floors)) {
+  if (!marker.rendered || typeof marker.rendered[id] !== "number") continue
+  if (marker.rendered[id] < floor) fail(`section-too-shallow ${id}=${marker.rendered[id]} want>=${floor}`)
 }
 if (expectSections) {
   const want = expectSections.split(",").filter(Boolean)

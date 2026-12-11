@@ -31,7 +31,10 @@ if [ ! -f "$ROOT/src/tui.tsx" ]; then
 fi
 
 cp "$ROOT/package.json" "$BROKEN/package.json"
-cp "$ROOT/src/tui.tsx" "$BROKEN/src/tui.tsx"
+# The whole source tree: copying only tui.tsx would fail on a missing import,
+# which the harness already rejects, and the control would pass for the wrong
+# reason instead of exercising a real parse failure.
+cp -R "$ROOT/src" "$BROKEN/src"
 printf '\nthis is not valid tsx (((\n' >> "$BROKEN/src/tui.tsx"
 
 echo "selftest: running the harness against a deliberately broken plugin copy"
@@ -44,6 +47,12 @@ if [ "$code" -eq 0 ]; then
 fi
 if [ "$code" -eq 2 ]; then
   echo "selftest: FAIL precondition error ($code), the negative control did not exercise a load failure" >&2
+  exit 1
+fi
+
+# The plugin must have been picked up and failed, not skipped for a bad path.
+if ! tr -d '\000' < "$ROOT/.smoke/attempt-1.log" 2>/dev/null | grep -qi "plugin failed"; then
+  echo "selftest: FAIL the broken plugin never reached the load path" >&2
   exit 1
 fi
 

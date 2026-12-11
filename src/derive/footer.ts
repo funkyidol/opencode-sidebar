@@ -124,6 +124,17 @@ export function buildFooter(
     changed = count(git?.changed)
     additions = count(git?.additions)
     deletions = count(git?.deletions)
+    // With `diffSource: "session"` the diff section shows the turn's files while
+    // `git` describes the working tree, so git can be clean while diff is not.
+    // The footer must not then claim "clean" above a diff listing changes.
+    if (diffEnabled) {
+      const diffChanged = count(diff?.rows?.length) + count(diff?.hiddenCount)
+      if (diffChanged > changed) {
+        changed = diffChanged
+        additions = count(diff?.additions)
+        deletions = count(diff?.deletions)
+      }
+    }
     known = true
   } else if (diffEnabled) {
     // Diff rows are already capped, so the hidden count is part of the total.

@@ -60,6 +60,7 @@ import {
 import {
   familyOf,
   readField,
+  sessionCost,
   toSubagentInput,
   type SessionSource,
 } from "./session.ts"
@@ -358,12 +359,10 @@ export function createSidebarData(
     return inputs.map((input) => {
       try {
         const info = session.get(input.id)
-        const cost = readField(info, "cost")
-        const tokens = readField(readField(info, "tokens"), "input")
-        if (typeof cost !== "number" || !Number.isFinite(cost)) return input
-        return typeof tokens === "number" && Number.isFinite(tokens)
-          ? { ...input, cost, tokens }
-          : { ...input, cost }
+        // Same precedence as the family path: the host's `cost(id)` first, then
+        // the session object's own field.
+        const cost = sessionCost(session, input.id, info)
+        return cost === undefined ? input : { ...input, cost }
       } catch {
         return input
       }
@@ -373,13 +372,20 @@ export function createSidebarData(
   function buildSection(inputs: readonly SubagentInput[]): SubagentSection {
     const built = buildSubagentRows(inputs, { max: options.maxSubagents })
     const actions: Record<string, SubagentAction> = {}
+    const activeIds = new Set<string>()
     for (const row of built.rows) {
       if (row.group !== "active") continue
+      activeIds.add(row.id)
       // Read what is loaded first, then ask the host to sync more; the commit
       // never waits for that sync (see `syncChild`).
       const action = currentAction(row.id)
       if (action !== undefined) actions[row.id] = action
       syncChild(row.id)
+    }
+    // Drop throttle timestamps for children that are no longer active, so the
+    // map tracks the live set instead of every child the session ever had.
+    for (const id of lastSyncAt.keys()) {
+      if (!activeIds.has(id) && !syncInFlight.has(id)) lastSyncAt.delete(id)
     }
     return { rows: built.rows, hiddenCount: built.hiddenCount, actions }
   }
@@ -472,9 +478,7 @@ export function createSidebarData(
   async function task(): Promise<void> {
     if (disposed) return
 
-    const recomputed = computeSubagents()
     const errors: SidebarErrors = {}
-    if (recomputed.error !== undefined) errors.subagents = recomputed.error
 
     const needsVcs =
       options.git || (options.diff && options.diffSource === "working")
@@ -551,9 +555,15 @@ export function createSidebarData(
       }
     }
 
+    // Recompute after the awaits. An execution event that landed while git/diff
+    // were in flight has already committed a fresher section; committing the
+    // pre-await snapshot here would silently revert a live row to idle.
+    const latest = computeSubagents()
+    if (latest.error !== undefined) errors.subagents = latest.error
+
     commit(
       snapshot({
-        subagents: recomputed.section ?? state.subagents,
+        subagents: latest.section ?? state.subagents,
         git,
         diff,
         errors,
@@ -582,9 +592,15 @@ export function createSidebarData(
     if (recomputed.error !== undefined) errors.subagents = recomputed.error
     else delete errors.subagents
 
+    // Recompute after the awaits. An execution event that landed while git/diff
+    // were in flight has already committed a fresher section; committing the
+    // pre-await snapshot here would silently revert a live row to idle.
+    const latest = computeSubagents()
+    if (latest.error !== undefined) errors.subagents = latest.error
+
     commit(
       snapshot({
-        subagents: recomputed.section ?? state.subagents,
+        subagents: latest.section ?? state.subagents,
         git: state.git,
         diff: state.diff,
         errors,
@@ -692,9 +708,6 @@ export function createSidebarData(
   return { getState, subscribe, refresh, dispose }
 }
 
-/** Hard bound on live per-session stores; the oldest is disposed first. */
-export const MAX_SESSION_STORES = 8
-
 export type SessionStores = {
   /**
    * Store for the routed session, or `undefined` when the plugin has been torn
@@ -716,8 +729,7 @@ export type SessionStores = {
  *
  *  - a render for a different `sessionID` disposes the previously routed store,
  *    so a session switch leaves exactly one live store;
- *  - the map is capped at `MAX_SESSION_STORES` with LRU eviction as a backstop,
- *    and `dispose()` sets a `tornDown` flag *before* teardown, so a late render
+ *  - `dispose()` sets a `tornDown` flag *before* teardown, so a late render
  *    during teardown cannot create an undisposed store.
  */
 export function createSessionStores(
@@ -752,17 +764,7 @@ export function createSessionStores(
     }
 
     const existing = stores.get(sessionID)
-    if (existing !== undefined) {
-      stores.delete(sessionID)
-      stores.set(sessionID, existing)
-      return existing
-    }
-
-    while (stores.size >= MAX_SESSION_STORES) {
-      const oldest = stores.keys().next()
-      if (oldest.done === true) break
-      drop(oldest.value)
-    }
+    if (existing !== undefined) return existing
 
     const store = createSidebarData({ ...deps, sessionID }, options)
     stores.set(sessionID, store)

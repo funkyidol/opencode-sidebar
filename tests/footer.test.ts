@@ -161,6 +161,15 @@ describe("footer toggle combinations", () => {
     assert.equal(line, "–")
   })
 
+  test("a clean git summary never hides a diff that lists changes", () => {
+    const line = buildFooter(
+      { git: clean, diff },
+      { width: 40, git: true, diff: true },
+    )
+    assert.equal(line.includes("clean"), false, line)
+    assert.ok(line.includes("+7"), line)
+  })
+
   test("an error marker survives every combination", () => {
     for (const [on, off] of [[true, true], [true, false], [false, true], [false, false]] as const) {
       const line = buildFooter(

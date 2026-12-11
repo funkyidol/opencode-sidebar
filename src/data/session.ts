@@ -152,10 +152,10 @@ function modelLabel(value: unknown): string | undefined {
   return undefined
 }
 
-function sessionCost(
+export function sessionCost(
   source: SessionSource,
   id: string,
-  session: SessionLike,
+  session: SessionLike | undefined,
 ): number | undefined {
   let fromSource: unknown
   try {

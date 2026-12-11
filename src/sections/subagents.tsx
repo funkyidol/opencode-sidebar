@@ -50,6 +50,8 @@ export type SubagentsSectionProps = {
   readonly maxRows: number
   /** Effective sidebar band width, already clamped by `bandWidth`. */
   readonly width: () => number
+  /** Reports the monotonic tick count so the marker can prove the tick advanced. */
+  readonly onFrame?: (ticks: number) => void
 }
 
 /** Muted foreground used for the header, placeholders and summary lines. */
@@ -59,15 +61,16 @@ const MUTED = "#8b8b8b"
 const TICK_MS = 100
 
 /**
- * Spinner ticks since the section mounted.
+ * Spinner ticks since the plugin started.
  *
- * Module-level on purpose: the tick belongs to the mounted section, not to a
- * render, and the smoke harness reads this counter to prove the interval fired
- * at least once. It is reset when the section unmounts.
+ * This counter only ever increases: it is evidence for the smoke marker, so a
+ * remount (the slot can re-create the component) must not erase what already
+ * happened. The *visual* frame is a component-local signal, so a remount starts
+ * the animation at frame zero without touching the evidence.
  */
 let ticks = 0
 
-/** Monotonic spinner tick count of the mounted section (0 when unmounted). */
+/** Monotonic spinner tick count across mounts; never reset. */
 export function spinnerTicks(): number {
   return ticks
 }
@@ -200,10 +203,11 @@ export function subagentLineCount(
   state: SidebarState,
   maxRows: number,
 ): number {
-  const layout = layoutOf(state, maxRows, demoLayoutRows())
+  const demo = demoLayoutRows()
+  const layout = layoutOf(state, maxRows, demo)
   let lines = 1
   if (state.errors.subagents !== undefined) lines += 1
-  else if (totalRows(state) === 0) lines += 1
+  else if (totalRows(state) + demo.length === 0) lines += 1
   // Active rows are two-line blocks; idle and failed rows stay single-line.
   lines += layout.rows.reduce(
     (total, row) => total + (isActiveSubagentRow(row) ? 2 : 1),
@@ -236,9 +240,6 @@ export function SubagentsSection(props: SubagentsSectionProps) {
 
   let timer: ReturnType<typeof setInterval> | undefined
 
-  // A fresh mount starts its own count; the interval below increments it.
-  ticks = 0
-
   const stopTicking = (): void => {
     if (timer === undefined) return
     clearInterval(timer)
@@ -270,13 +271,15 @@ export function SubagentsSection(props: SubagentsSectionProps) {
     if (timer !== undefined) return
     timer = setInterval(() => {
       ticks += 1
-      setFrame(ticks)
+      // Local frame for the animation; the shared counter is the evidence.
+      setFrame((value) => value + 1)
+      props.onFrame?.(ticks)
     }, TICK_MS)
   })
 
   onCleanup(() => {
-    // Stop the timer but keep the count: it is evidence for the smoke marker and
-    // the process is done with it once the section unmounts.
+    // Stop the timer but keep the counter: it is evidence, and a remount must
+    // not lose what an earlier mount already proved.
     stopTicking()
   })
 

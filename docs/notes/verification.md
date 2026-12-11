@@ -7,8 +7,9 @@ Date: 2026-12-11 · OpenCode `v2.5.1` · Node `v26.15.0` · macOS arm64
 | Check | Command | Result |
 | --- | --- | --- |
 | Typecheck | `npx tsc --noEmit -p tsconfig.json` | exit 0, no output |
-| Unit | `node --test tests/` | 177 tests, 0 failures |
-| Smoke | `EXPECT_SECTIONS=subagents,footer,git,diff bash scripts/smoke.sh` | exit 0 |
+| Unit | `node --test tests/` | 263 tests, 0 failures |
+| Smoke | `EXPECT_SECTIONS=subagents,footer,git,diff bash scripts/smoke.sh` | exit 0, `active=1 frame=11` |
+| Smoke self-test | `bash scripts/smoke.selftest.sh` | exit 0, broken plugin rejected |
 | Live config | `bash scripts/live-config.sh --dry-run` | exit 0, prints only the `plugins` addition |
 | Rollback | `bash scripts/live-config.sh --rollback --dry-run` | exit 0, reports "no change needed" before an apply |
 
@@ -17,12 +18,19 @@ Last smoke line:
 ```
 loaded=true slot=function slots=sidebar.content+sidebar.footer
 sections=subagents,footer,git,diff render=true renders=4 width=44
-rendered=subagents:2,footer:1,git:2,diff:2
+active=1 frame=11 rendered=subagents:4,footer:1,git:2,diff:2
 ```
 
-The smoke test is not a load-only test: `validate.mjs` now requires every
-expected section to have rendered at least one row, plus a numeric `width`, so a
-plugin that registers four sections and draws nothing fails.
+The smoke test is not a load-only test: `validate.mjs` requires every expected
+section to have rendered at least one row, a numeric `width`, at least one active
+subagent row, a spinner frame above zero, and an empty `errors` map — and it
+enforces minimum row counts (subagents 3, git 2, diff 2, footer 1), so a section
+drawing only its header, or an error-only render, fails. `EXPECT_SECTIONS`
+defaults to all four sections so a bare `bash scripts/smoke.sh` still proves
+coverage.
+
+`frame=11` is flushed mid-run (every tenth tick), not only at teardown, so the
+value proves the interval advanced while drawing.
 
 ## Width
 
@@ -118,3 +126,20 @@ row would never be exercised.
 Still needs an interactive look: spinner smoothness, and whether the action label
 is readable at 44 columns. The P03 layout note records that title and action share
 the flexible remainder, which is tight at the band maximum.
+
+## Review round (all changes)
+
+Two independent read-only reviews covered derive/data and render/integration. Findings fixed:
+
+- **Stale commit**: `task()` computed the subagent section before awaiting git/diff, so an event landing during the fetch was overwritten and a live row reverted to idle. Recomputed after the awaits; a regression test now fails if it regresses (verified by temporarily reverting the fix).
+- **Spinner evidence**: the tick counter was module-global but reset in the component body, and the marker only flushed at teardown. The counter is now monotonic across mounts, the visual frame is component-local, and the marker writes every tenth tick.
+- **Line-count drift**: `subagentLineCount` ignored demo rows, so the marker reported 5 while 4 lines were drawn. Both now share the demo-aware total.
+- **Weak negative control**: the self-test copied only `tui.tsx`, so it failed on a missing import rather than a parse error. It now copies the whole `src` tree and asserts the plugin actually failed to load.
+- **Smoke could certify nothing**: `EXPECT_SECTIONS` defaulted to empty, errors were ignored, and a header-only render passed. Now defaults to all sections, fails on any reported error, and enforces per-section row floors.
+- **Footer lied with `diffSource: session`**: a clean working tree above a diff listing changes. The footer now takes the larger change count when both sections are on.
+- **Cost join inconsistency**: the job path read only the session object while the family path preferred `cost(id)`. Both use `sessionCost` now.
+- **Unreachable LRU cap**: a route change already disposes the previous store, so the cap and its test were vacuous. Removed; the test asserts exactly one live store.
+- **`live-config.sh`**: preview now diffs the bytes on disk instead of a re-serialized object, writes are atomic with a `.bak`, rollback warns when no state was recorded, and an emptied `session` object is removed.
+- Documented honestly: `safeRender` guards construction only, not later reactive updates.
+
+Accepted, not fixed: `hiddenCount` counts malformed entries as hidden (locked in by tests; the `+N more` row can overstate); the job path ignores events for family members that have no live job; `MAX_SESSION_STORES`-style multi-store support is gone by design.

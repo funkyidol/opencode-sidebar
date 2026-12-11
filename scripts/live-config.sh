@@ -61,8 +61,8 @@ export LIVE_MODE="$mode"
 export LIVE_ROLLBACK="$rollback"
 
 node <<'NODE'
-import { readFileSync, writeFileSync, mkdirSync, existsSync } from "node:fs"
-import { dirname, resolve } from "node:path"
+import { readFileSync, writeFileSync, renameSync, copyFileSync, mkdirSync, existsSync } from "node:fs"
+import { dirname } from "node:path"
 
 const configPath = process.env.LIVE_CONFIG
 const root = process.env.LIVE_ROOT
@@ -75,9 +75,16 @@ const fail = (message) => {
   process.exit(2)
 }
 
+let original
+try {
+  original = readFileSync(configPath, "utf8")
+} catch (error) {
+  fail(`cannot read ${configPath}: ${error.message}`)
+}
+
 let config
 try {
-  config = JSON.parse(readFileSync(configPath, "utf8"))
+  config = JSON.parse(original)
 } catch (error) {
   fail(`cannot parse ${configPath} as JSON: ${error.message}`)
 }
@@ -94,12 +101,21 @@ const alreadyPresent = without.length !== plugins.length
 
 let previousSidebar
 let state = {}
+let haveState = false
 if (existsSync(statePath)) {
   try {
     state = JSON.parse(readFileSync(statePath, "utf8"))
+    haveState = true
   } catch {
     state = {}
   }
+}
+if (rollback && !haveState) {
+  console.error(
+    "live-config: warning: no recorded state at " +
+      statePath +
+      "; removing the plugin entry without restoring session.sidebar",
+  )
 }
 
 let next
@@ -112,7 +128,8 @@ if (rollback) {
     const session = { ...config.session }
     if (state.previousSidebar === null) delete session.sidebar
     else session.sidebar = state.previousSidebar
-    next.session = session
+    if (Object.keys(session).length === 0) delete next.session
+    else next.session = session
   }
 } else {
   previousSidebar = config.session && typeof config.session === "object" ? config.session.sidebar ?? null : null
@@ -123,8 +140,8 @@ if (rollback) {
   }
 }
 
-const before = JSON.stringify(config, null, 2)
-const after = JSON.stringify(next, null, 2)
+const before = original
+const after = `${JSON.stringify(next, null, 2)}\n`
 const changed = before !== after
 const label = rollback ? "rollback" : "apply"
 
@@ -159,19 +176,29 @@ if (mode !== "apply") {
   process.exit(0)
 }
 
+const writeAtomic = (path, text) => {
+  const tmp = `${path}.${process.pid}.tmp`
+  writeFileSync(tmp, text)
+  renameSync(tmp, path)
+}
+
 if (rollback) {
-  writeFileSync(configPath, `${after}\n`)
-  console.log("live-config: rollback written")
+  copyFileSync(configPath, `${configPath}.bak`)
+  writeAtomic(configPath, after)
+  console.log(`live-config: rollback written (backup at ${configPath}.bak)`)
   process.exit(0)
 }
 
 mkdirSync(dirname(statePath), { recursive: true })
-writeFileSync(
-  statePath,
-  `${JSON.stringify({ previousSidebar, hadPlugins: Object.prototype.hasOwnProperty.call(config, "plugins"), appliedPlugin: root, at: new Date().toISOString() }, null, 2)}\n`,
-)
-writeFileSync(configPath, `${after}\n`)
-console.log("live-config: applied")
+if (!haveState) {
+  writeFileSync(
+    statePath,
+    `${JSON.stringify({ previousSidebar, hadPlugins: Object.prototype.hasOwnProperty.call(config, "plugins"), appliedPlugin: root, at: new Date().toISOString() }, null, 2)}\n`,
+  )
+}
+copyFileSync(configPath, `${configPath}.bak`)
+writeAtomic(configPath, after)
+console.log(`live-config: applied (backup at ${configPath}.bak)`)
 NODE
 
 status=$?

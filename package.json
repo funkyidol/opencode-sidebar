@@ -1,0 +1,14 @@
+{
+  "name": "opencode-sidebar",
+  "version": "0.1.0",
+  "private": true,
+  "description": "OpenCode TUI sidebar sections: subagents, git and diff summaries",
+  "type": "module",
+  "exports": {
+    "./tui": "./src/tui.tsx"
+  },
+  "devDependencies": {
+    "@opencode/plugin": "2.5.1",
+    "typescript": "^5.9.0"
+  }
+}

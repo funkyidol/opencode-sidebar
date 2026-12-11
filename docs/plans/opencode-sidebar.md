@@ -8,7 +8,7 @@ created: "2026-12-11"
 base_revision: HEAD
 preexisting_dirty: []
 git:
-  checkpoints: none
+  checkpoints: phase
 budget:
   max_phases: 8
   max_repair_attempts: 2
@@ -18,7 +18,7 @@ phases:
   - id: P01
     name: Package skeleton and load spike
     depends_on: []
-    phase_base: null
+    phase_base: 9cb37e145321621a58640549cd6f84265ef7a03b
     scope:
       - package.json
       - package-lock.json
@@ -60,7 +60,7 @@ phases:
         cwd: /Users/kshitij/git/opencode-sidebar
         timeout_s: 600
         required: true
-    status: pending
+    status: verified
   - id: P02
     name: Pure derivation layer
     depends_on: [P01]
@@ -278,9 +278,8 @@ final_status: pending
 
 ## Notes
 
-- **Dev vs live loading.** Every automated check sets `OPENCODE_CLI_CONFIG_CONTENT` to inline JSON with exactly one entry, `{"plugins": [absolute path to src/tui.tsx]}`, so no check reads or writes `~/.config`; P01 confirms the variable is honoured and that a `cli.json` `plugins` entry resolves an absolute path. Live use is the same entry in `~/.config/opencode/cli.json`, written only by the approval-gated P06 step.
-- **`session.sidebar` is currently `hide`.** `~/.config/opencode/cli.json` contains `"session": {"sidebar": "hide"}` and the allowed values are `auto` and `hide`. Anything appended to `sidebar.content` stays invisible until that value becomes `auto`. That edit is manual and approval-gated in P06; no check and no phase performs it automatically.
-- **`auto` is width-dependent.** At `auto` the sidebar appears only when the terminal is wide enough, so P06 verification notes must record the measured width threshold and the terminal size used for the manual check.
+- **Dev vs live loading (measured in P01).** `cli.json` uses a `plugins` list — plural — and each local entry is the absolute path of the plugin **directory**, not of `src/tui.tsx`. Every automated check sets `OPENCODE_CLI_CONFIG_CONTENT` to `{"plugins":[absolute plugin directory],"session":{"sidebar":"auto"}}`, so no check reads or writes `~/.config`. Live use is the same entry in `~/.config/opencode/cli.json`, written only by the approval-gated P06 step. Details: `docs/notes/plugin-loading.md`.
+- **`session.sidebar` is `auto` in the current config** (the earlier `hide` no longer applies). At `auto` the sidebar is width-gated, so the exact threshold is measured in P06 and the manual check records its terminal size.
 - **Rollback.** Remove the plugin entry from `~/.config/opencode/cli.json` (or run `bash scripts/live-config.sh --rollback`) and set `session.sidebar` back to `hide`. Deleting the repo is also sufficient: nothing is installed globally and there is no build output.
 
 ## Goal
@@ -345,7 +344,8 @@ Ship `opencode-sidebar`, a TUI-only OpenCode plugin in this repo, that appends t
 
 ### P01
 
-- Not started.
+- 2026-12-11: verified, 3/3 checks (typecheck, smoke-load, smoke-selftest). Loading contract measured and recorded in `docs/notes/plugin-loading.md`: `cli.json` `plugins` (plural) with a plugin **directory** entry; `-s <id>` only continues an existing session, so the harness creates one idempotently with `POST /api/session`. Render is observable headlessly (`render: true`, `renders: 1`, `sidebar spike renders=1` on screen). A deliberately broken copy fails the harness, so the negative control holds.
+- Two plan assumptions were corrected during the phase before verification: the loading shape (`plugins` + directory, not a file) and `session.sidebar` (currently `auto`, not `hide`).
 
 ### P02
 

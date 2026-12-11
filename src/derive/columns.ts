@@ -21,7 +21,7 @@
  */
 
 import type { SubagentRow } from "./subagents.ts"
-import { displayWidth, truncate } from "./text.ts"
+import { displayWidth, truncate, wrapColumns } from "./text.ts"
 
 /** One space between the path cell and each numeric cell. */
 const GAP = 1
@@ -304,6 +304,88 @@ function flexibleCells(title: string, action: string, width: number): string {
   const head = titleWidth > 0 ? truncate(title, titleWidth) : ""
   const tail = truncate(action, actionWidth)
   return padCell(head.length > 0 ? `${head} ${tail}` : tail, width)
+}
+
+
+/**
+ * Two-line block for an active subagent: the name gets a full-width line before
+ * anything else competes for room, and the second line carries the rest of the
+ * name, the live action and the elapsed time.
+ *
+ * This is a deliberate change from the single-line row: sharing one line between
+ * name, action, elapsed, cost and status truncated the name to a few characters
+ * in a 44-column band. Cost and status move to the end of the second line and
+ * are dropped whole when they do not fit; the elapsed cell is the last thing
+ * clipped, because a stale-looking timer is worse than a short label.
+ *
+ * Idle and failed rows stay single-line, so the block returns one element for
+ * them and two for an active row.
+ */
+export function renderSubagentBlock(
+  row: SubagentRowView | undefined,
+  available: number,
+  options: SubagentRowOptions = {},
+): string[] {
+  const width = columns(available)
+  const cap = Math.max(0, width - RESERVE)
+  if (cap === 0) return []
+  if (!isActiveSubagentRow(row)) return [renderSubagentRow(row, available, options)]
+
+  const depth =
+    typeof row?.depth === "number" && Number.isFinite(row.depth) && row.depth > 0
+      ? Math.floor(row.depth)
+      : 0
+  const indent = " ".repeat(Math.min(depth * INDENT_WIDTH, Math.max(0, cap - 12)))
+  const spinner = `${spinnerFrame(options?.tick ?? 0, options?.index ?? 0)} `
+  const agent = typeof row?.agent === "string" ? row.agent : ""
+  const title = typeof row?.title === "string" ? row.title : ""
+  const action = typeof row?.action === "string" ? row.action : ""
+  const elapsed = typeof row?.elapsed === "string" ? row.elapsed : ""
+  const cost = typeof row?.cost === "string" ? row.cost : ""
+  const status = typeof row?.status === "string" ? row.status : ""
+
+  const prefix = `${indent}${spinner}${agent} `
+  const prefixWidth = displayWidth(prefix)
+  if (prefixWidth >= cap) return [truncate(prefix, cap)]
+
+  const lineIndent = indent
+  const indentWidth = displayWidth(lineIndent)
+  const firstRoom = cap - prefixWidth
+  const secondRoom = Math.max(0, cap - indentWidth)
+  // Both lines share the narrower room so a wrapped name reads evenly.
+  const nameLines = wrapColumns(title, Math.min(firstRoom, secondRoom), 2)
+  const head = nameLines[0] ?? ""
+  const rest = nameLines.length > 1 ? nameLines[1] : ""
+
+  const line1 = truncate(`${prefix}${head}`, cap)
+
+  // Line two shares its room between the name remainder, the action and the
+  // elapsed cell. Elapsed is reserved first (it is the live number), the action
+  // takes at most half of what is left, and the name keeps the rest: a long name
+  // must not starve the action that says what the subagent is doing.
+  const elapsedFor = elapsed.length > 0 ? elapsed : ""
+  const reserved = displayWidth(elapsedFor) + (elapsedFor.length > 0 ? 1 : 0)
+  const shared = Math.max(0, secondRoom - reserved)
+  const actionRoom =
+    action.length > 0 ? Math.min(displayWidth(action), Math.max(0, Math.floor(shared / 2))) : 0
+  const nameRoom = Math.max(0, shared - (actionRoom > 0 ? actionRoom + 1 : 0))
+
+  const cells = [
+    nameRoom > 0 ? truncate(rest, nameRoom) : "",
+    actionRoom > 0 ? truncate(action, actionRoom) : "",
+    elapsedFor,
+  ].filter((cell) => cell.length > 0)
+
+  let body = cells.join(" ")
+
+  // Cost and status are all-or-nothing: dropping them beats a clipped number.
+  for (const cell of [cost, status]) {
+    if (cell.length === 0) continue
+    const candidate = body.length > 0 ? `${body} ${cell}` : cell
+    if (displayWidth(`${lineIndent}${candidate}`) <= cap) body = candidate
+  }
+
+  return [line1, truncate(`${lineIndent}${body}`, cap)]
 }
 
 /**

@@ -177,7 +177,7 @@ phases:
   - id: P05
     name: Two-line subagent names
     depends_on: [P06]
-    phase_base: null
+    phase_base: db9b511798f9d42e50372e025ade5f97bcfdc8cf
     scope:
       - src/derive/text.ts
       - src/derive/columns.ts
@@ -202,7 +202,7 @@ phases:
         cwd: /Users/kshitij/git/opencode-sidebar
         timeout_s: 300
         required: true
-    status: pending
+    status: verified
 final_checks:
   - id: final-typecheck
     command: npx tsc --noEmit -p tsconfig.json
@@ -292,4 +292,17 @@ Turn the subagent section from a flat list into a live view: active subagents at
 
 ## Outcome
 
-- Not shipped yet.
+Shipped and verified: P01-P06, 261 unit tests, and a smoke run that asserts all
+four sections render, an active row exists, the spinner advances, and the elapsed
+cell shows `1m 05s`.
+
+The subagent section now orders active first, folds idle rows behind `▸ N idle`
+while anything runs, animates a braille spinner on active rows, shows the current
+tool action, the subagent's runtime and its cost, and gives the name two full
+lines before ellipsizing. `job.list` supplies identity and status with the session
+family as fallback; cost is joined from the child session because the job payload
+carries none.
+
+Not proven: the interactive look. Spinner smoothness, whether the action is
+readable at 44 columns, and the sidebar's `auto` width threshold still need one
+human run; `docs/notes/verification.md` records what to check.

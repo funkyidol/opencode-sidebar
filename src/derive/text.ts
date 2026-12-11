@@ -178,3 +178,70 @@ export function truncate(text: string, width: number): string {
   if (head.length === 0) return fitText(text, columns)
   return `${head}${ELLIPSIS}`
 }
+
+/**
+ * Wrap `text` into at most `maxLines` lines of `width` columns each.
+ *
+ * Breaks on the last space that fits so words stay whole, and falls back to a
+ * mid-word break when a single token is wider than the line. Only the last line
+ * is ellipsized, and only when the text did not fit: a two-line name can use
+ * both lines before it is truncated, which is the whole point of the helper.
+ *
+ * Column-aware through `displayWidth`, so a CJK or emoji name never overflows.
+ */
+export function wrapColumns(
+  text: string,
+  width: number,
+  maxLines: number,
+): string[] {
+  const limit =
+    typeof width === "number" && Number.isFinite(width) ? Math.max(0, Math.floor(width)) : 0
+  const lines =
+    typeof maxLines === "number" && Number.isFinite(maxLines)
+      ? Math.max(0, Math.floor(maxLines))
+      : 0
+  const source = typeof text === "string" ? text : ""
+
+  if (limit === 0 || lines === 0) return []
+  if (source.length === 0) return [""]
+
+  const out: string[] = []
+  let rest = source
+
+  while (rest.length > 0 && out.length < lines) {
+    if (displayWidth(rest) <= limit) {
+      out.push(rest)
+      rest = ""
+      break
+    }
+
+    // One line left: everything that remains is ellipsized onto it.
+    if (out.length === lines - 1) {
+      out.push(truncate(rest, limit))
+      rest = ""
+      break
+    }
+
+    let taken = ""
+    for (const char of Array.from(rest)) {
+      if (displayWidth(`${taken}${char}`) > limit) break
+      taken += char
+    }
+
+    // No character fits (a wide glyph in a one-column band): consume it so the
+    // loop always advances, and draw an empty line for it.
+    if (taken.length === 0) {
+      const [first = ""] = Array.from(rest)
+      out.push("")
+      rest = rest.slice(first.length).replace(/^\s+/, "")
+      continue
+    }
+
+    const space = taken.lastIndexOf(" ")
+    const head = space > 0 ? taken.slice(0, space) : taken
+    out.push(head)
+    rest = rest.slice(head.length).replace(/^\s+/, "")
+  }
+
+  return out
+}

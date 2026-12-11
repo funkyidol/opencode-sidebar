@@ -6,6 +6,7 @@ import {
   bandWidth,
   columnBudget,
   renderColumns,
+  renderSubagentBlock,
   renderSubagentRow,
   spinnerFrame,
 } from "../src/derive/columns.ts"
@@ -333,5 +334,63 @@ describe("renderSubagentRow active layout", () => {
       assert.ok(displayWidth(line) <= columns, `width=${columns} got=${JSON.stringify(line)}`)
       assert.ok(line.includes("12s"), `width=${columns} lost elapsed`)
     }
+  })
+})
+
+describe("renderSubagentBlock", () => {
+  const active = {
+    id: "ses_active",
+    depth: 0,
+    title: "Refactoring the auth middleware to handle refresh tokens safely",
+    agent: "build",
+    cost: "$0.42",
+    status: "run",
+    group: "active" as const,
+    running: true,
+    action: "edit src/auth/middleware.ts",
+    elapsed: "1m 05s",
+    startedAt: 1_000,
+  }
+
+  test("an active row is a two-line block with the name first", () => {
+    const lines = renderSubagentBlock(active, 44, { tick: 3, index: 0 })
+    assert.equal(lines.length, 2, JSON.stringify(lines))
+    assert.ok(lines[0].startsWith("⠸ build "), lines[0])
+    assert.ok(lines[0].length > 30, `line one should carry the name, got ${JSON.stringify(lines[0])}`)
+    assert.ok(lines[1].includes("1m 05s"), lines[1])
+    assert.ok(lines[1].includes("edit"), lines[1])
+  })
+
+  test("the name uses both lines before it is ellipsized", () => {
+    const lines = renderSubagentBlock(active, 44, { tick: 3, index: 0 })
+    const single = renderSubagentRow(active, 44, { tick: 3, index: 0 })
+    assert.ok(
+      lines.join(" ").length > single.length,
+      "two lines must show more of the name than one",
+    )
+    assert.equal(lines[0].includes("…"), false, "line one should not ellipsize")
+  })
+
+  test("narrow bands keep the elapsed cell and stay inside the width", () => {
+    for (const width of [16, 24, 44]) {
+      const lines = renderSubagentBlock(active, width, { tick: 1, index: 0 })
+      assert.equal(lines.length, 2, `width=${width}`)
+      for (const line of lines) {
+        assert.ok(displayWidth(line) <= width, `width=${width} got=${JSON.stringify(line)}`)
+      }
+      assert.ok(lines[1].includes("1m 05s"), `width=${width} lost elapsed: ${JSON.stringify(lines[1])}`)
+    }
+  })
+
+  test("idle rows stay single-line", () => {
+    const lines = renderSubagentBlock({ ...active, group: "idle", running: false, status: "done" }, 44)
+    assert.equal(lines.length, 1)
+  })
+
+  test("a depth-3 row indents both lines without overflowing", () => {
+    const lines = renderSubagentBlock({ ...active, depth: 3 }, 24, { tick: 0, index: 0 })
+    assert.equal(lines.length, 2)
+    for (const line of lines) assert.ok(displayWidth(line) <= 24, JSON.stringify(line))
+    assert.ok(lines[1].startsWith("      "), JSON.stringify(lines[1]))
   })
 })

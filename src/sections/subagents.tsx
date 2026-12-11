@@ -41,7 +41,7 @@ import { createEffect, createSignal, onCleanup } from "solid-js"
 
 import type { SidebarData, SidebarState, SubagentAction } from "../data/index.ts"
 import { formatElapsed } from "../derive/action.ts"
-import { isActiveSubagentRow, renderSubagentRow } from "../derive/columns.ts"
+import { isActiveSubagentRow, renderSubagentBlock } from "../derive/columns.ts"
 import { collapseIdle, type SubagentRow } from "../derive/subagents.ts"
 import { truncate } from "../derive/text.ts"
 
@@ -204,7 +204,11 @@ export function subagentLineCount(
   let lines = 1
   if (state.errors.subagents !== undefined) lines += 1
   else if (totalRows(state) === 0) lines += 1
-  lines += layout.rows.length
+  // Active rows are two-line blocks; idle and failed rows stay single-line.
+  lines += layout.rows.reduce(
+    (total, row) => total + (isActiveSubagentRow(row) ? 2 : 1),
+    0,
+  )
   if (layout.hiddenIdle > 0) lines += 1
   if (layout.overflow > 0) lines += 1
   return lines
@@ -303,7 +307,9 @@ export function SubagentsSection(props: SubagentsSectionProps) {
       const active = isActiveSubagentRow(row)
       const action = active ? actions[row.id] : undefined
       const index = active ? activeIndex++ : 0
-      const line = renderSubagentRow(
+      // An active row is a two-line block: the name gets a full-width line
+      // before the action and elapsed compete for it.
+      const lines = renderSubagentBlock(
         {
           ...row,
           action: active ? (action?.label ?? "") : "",
@@ -316,7 +322,7 @@ export function SubagentsSection(props: SubagentsSectionProps) {
         width,
         { tick, index },
       )
-      return <text>{line}</text>
+      return lines.map((line: string) => <text>{line}</text>)
     })
   }
 

@@ -1,7 +1,7 @@
 import assert from "node:assert/strict"
 import { describe, test } from "node:test"
 
-import { displayWidth, truncate } from "../src/derive/text.ts"
+import { displayWidth, truncate, wrapColumns } from "../src/derive/text.ts"
 
 describe("displayWidth", () => {
   test("counts an empty string as zero", () => {
@@ -119,5 +119,47 @@ describe("truncate", () => {
         )
       }
     }
+  })
+})
+
+describe("wrapColumns", () => {
+  test("text that fits stays on one line", () => {
+    assert.deepEqual(wrapColumns("alpha beta", 20, 2), ["alpha beta"])
+    assert.deepEqual(wrapColumns("", 20, 2), [""])
+  })
+
+  test("breaks on a space before it breaks a word", () => {
+    assert.deepEqual(wrapColumns("alpha beta gamma delta", 12, 2), [
+      "alpha beta",
+      "gamma delta",
+    ])
+  })
+
+  test("only the last line is ellipsized when the text does not fit", () => {
+    const lines = wrapColumns("alpha beta gamma delta epsilon", 12, 2)
+    assert.equal(lines.length, 2)
+    assert.equal(lines[0].includes("…"), false, lines[0])
+    assert.ok(lines[1].endsWith("…"), lines[1])
+    for (const line of lines) assert.ok(displayWidth(line) <= 12, line)
+  })
+
+  test("a token wider than the line breaks mid-word", () => {
+    const lines = wrapColumns("abcdefghij", 4, 2)
+    assert.deepEqual(lines, ["abcd", "efg…"])
+  })
+
+  test("wide characters are measured in columns", () => {
+    const lines = wrapColumns("日本語です", 4, 2)
+    assert.equal(lines.length, 2)
+    for (const line of lines) assert.ok(displayWidth(line) <= 4, JSON.stringify(line))
+    assert.equal(lines[0], "日本")
+  })
+
+  test("degenerate widths are deterministic", () => {
+    assert.deepEqual(wrapColumns("abc", 0, 2), [])
+    assert.deepEqual(wrapColumns("abc", 10, 0), [])
+    assert.deepEqual(wrapColumns("abc", 1, 2), ["a", "b"])
+    // A wide glyph cannot fit a one-column band, but the loop must still advance.
+    assert.deepEqual(wrapColumns("日本", 1, 2), ["", ""])
   })
 })

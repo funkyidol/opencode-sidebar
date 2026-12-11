@@ -780,3 +780,352 @@ describe("session stores", () => {
     stores.dispose()
   })
 })
+
+/** Newest assistant message with one live tool part: `read src/a.ts`. */
+const RUNNING_TOOL_MESSAGES = [
+  {
+    type: "assistant",
+    time: { created: 100 },
+    content: [
+      { type: "text", text: "working" },
+      {
+        type: "tool",
+        name: "read",
+        state: { status: "running", input: { filePath: "src/a.ts" } },
+        time: { created: 101, ran: 102 },
+      },
+    ],
+  },
+]
+
+const ACTION = { ses_child: { label: "read src/a.ts", startedAt: 102 } }
+
+describe("job source selection", () => {
+  test("prefers job.list for identity, status and description", async () => {
+    const h = harness()
+    h.deps.job = {
+      list: () => [
+        {
+          kind: "subagent",
+          childSessionID: "ses_job",
+          agent: "explore",
+          description: "scan the tests",
+          status: "running",
+          time: { started: 20 },
+        },
+        {
+          kind: "subagent",
+          childSessionID: "ses_done",
+          title: "finished",
+          description: "done task",
+          status: "completed",
+          time: { started: 30 },
+        },
+        { kind: "tool", childSessionID: "ses_tool", status: "running" },
+      ],
+    }
+    const data = build(h)
+
+    const state = data.getState()
+    assert.deepEqual(
+      state.subagents.rows.map((row) => [row.id, row.title, row.agent, row.status, row.group]),
+      [
+        ["ses_job", "scan the tests", "explore", "run", "active"],
+        ["ses_done", "finished", "–", "done", "idle"],
+      ],
+    )
+    // The family member `ses_child` is not shown: the job list won.
+    assert.equal(
+      state.subagents.rows.some((row) => row.id === "ses_child"),
+      false,
+    )
+    assert.deepEqual(state.errors, {})
+
+    await assert.doesNotReject(data.refresh())
+    assert.deepEqual(
+      data.getState().subagents.rows.map((row) => row.id),
+      ["ses_job", "ses_done"],
+    )
+    data.dispose()
+  })
+
+  test("falls back to family plus status when the job list is missing, throwing, empty or non-subagent", async () => {
+    const cases: Array<(h: Harness) => void> = [
+      () => {},
+      (h) => {
+        h.deps.job = {
+          list: () => {
+            throw new Error("job list down")
+          },
+        }
+      },
+      (h) => {
+        h.deps.job = { list: () => [] }
+      },
+      (h) => {
+        h.deps.job = { list: () => "not an array" }
+      },
+      (h) => {
+        h.deps.job = {
+          list: () => [{ kind: "shell", childSessionID: "ses_shell", status: "running" }],
+        }
+      },
+    ]
+
+    for (const arrange of cases) {
+      const h = harness()
+      h.setStatus("ses_child", "running")
+      arrange(h)
+      const data = build(h)
+
+      const state = data.getState()
+      assert.deepEqual(
+        state.subagents.rows.map((row) => [row.id, row.title, row.status, row.group]),
+        [["ses_child", "child", "run", "active"]],
+      )
+      assert.equal(state.errors.subagents, undefined)
+      await assert.doesNotReject(data.refresh())
+      assert.equal(data.getState().errors.subagents, undefined)
+      data.dispose()
+    }
+  })
+
+  test("a job child outside the session family still triggers a recompute", async () => {
+    const h = harness()
+    h.deps.job = {
+      list: () => [{ kind: "subagent", childSessionID: "ses_job", status: "running" }],
+    }
+    const data = build(h)
+    const before = data.getState()
+    assert.deepEqual(
+      before.subagents.rows.map((row) => row.id),
+      ["ses_job"],
+    )
+
+    h.emit("session.execution.succeeded", { data: { sessionID: "ses_job" } })
+    await h.flush()
+    assert.notEqual(data.getState(), before)
+    // Recomputes never fetch.
+    assert.equal(h.counts.vcs, 0)
+    assert.equal(h.counts.diff, 0)
+    data.dispose()
+  })
+})
+
+describe("live actions", () => {
+  test("an active child exposes the action from its newest running tool part", () => {
+    const h = harness()
+    h.setStatus("ses_child", "running")
+    h.deps.message = {
+      list: () => RUNNING_TOOL_MESSAGES,
+      sync: async () => {},
+    }
+    const data = build(h)
+
+    const state = data.getState()
+    assert.equal(state.subagents.rows[0].group, "active")
+    assert.deepEqual(state.subagents.actions, ACTION)
+    // Deep-frozen, like every other snapshot node.
+    assert.ok(Object.isFrozen(state.subagents.actions))
+    assert.ok(Object.isFrozen(state.subagents.actions.ses_child))
+    data.dispose()
+  })
+
+  test("only active children get an action and are synced", () => {
+    const h = harness()
+    h.state.sessions.ses_other = {
+      id: "ses_other",
+      parentID: "ses_root",
+      title: "other",
+    }
+    h.setFamily(["ses_root", "ses_child", "ses_other"])
+    h.setStatus("ses_child", "running")
+    h.setStatus("ses_other", "idle")
+    const synced: string[] = []
+    h.deps.message = {
+      list: () => RUNNING_TOOL_MESSAGES,
+      sync: async (id) => {
+        synced.push(id)
+      },
+    }
+    const data = build(h)
+
+    assert.deepEqual(Object.keys(data.getState().subagents.actions), ["ses_child"])
+    assert.deepEqual(synced, ["ses_child"])
+    data.dispose()
+  })
+
+  test("empty, throwing or malformed messages omit the action without blanking rows", async () => {
+    const listers: Array<() => unknown> = [
+      () => [],
+      () => {
+        throw new Error("messages down")
+      },
+      () => "not a list",
+      () => [null, 7, { type: "assistant", content: "nope" }],
+    ]
+
+    for (const list of listers) {
+      const h = harness()
+      h.setStatus("ses_child", "running")
+      h.deps.message = { list, sync: async () => {} }
+      const data = build(h)
+
+      const state = data.getState()
+      assert.equal(state.subagents.rows.length, 1)
+      assert.equal(state.subagents.rows[0].group, "active")
+      assert.deepEqual(state.subagents.actions, {})
+      assert.deepEqual(state.errors, {})
+      await assert.doesNotReject(data.refresh())
+      assert.equal(data.getState().subagents.rows.length, 1)
+      assert.equal(data.getState().errors.subagents, undefined)
+      data.dispose()
+    }
+  })
+
+  test("a throwing or rejecting sync keeps rows, action and refresh intact", async () => {
+    const syncs: Array<() => Promise<void>> = [
+      () => {
+        throw new Error("sync down")
+      },
+      async () => {
+        throw new Error("sync rejected")
+      },
+    ]
+
+    for (const sync of syncs) {
+      const h = harness()
+      h.setStatus("ses_child", "running")
+      h.deps.message = { list: () => RUNNING_TOOL_MESSAGES, sync }
+      const data = build(h)
+
+      await assert.doesNotReject(data.refresh())
+      await h.flush()
+      const state = data.getState()
+      assert.deepEqual(state.subagents.rows.map((row) => row.id), ["ses_child"])
+      assert.deepEqual(state.subagents.actions, ACTION)
+      assert.deepEqual(state.errors, {})
+      data.dispose()
+    }
+  })
+})
+
+describe("message sync coalescing", () => {
+  test("syncs at most once per child per throttle window across repeated refreshes", async () => {
+    const h = harness()
+    h.setStatus("ses_child", "running")
+    let syncs = 0
+    h.deps.message = {
+      list: () => RUNNING_TOOL_MESSAGES,
+      sync: async () => {
+        syncs += 1
+      },
+    }
+    const data = build(h)
+    assert.equal(syncs, 1, "the seed pass syncs the active child once")
+
+    await data.refresh()
+    await data.refresh()
+    await h.flush()
+    assert.equal(syncs, 1, "refreshes inside the window are throttled")
+
+    h.clock.now = THROTTLE_WINDOW_MS
+    await data.refresh()
+    await h.flush()
+    assert.equal(syncs, 2, "the next window syncs again")
+    data.dispose()
+  })
+
+  test("concurrent refreshes share one in-flight sync", async () => {
+    const h = harness()
+    h.setStatus("ses_child", "running")
+    let syncs = 0
+    let release: () => void = () => {}
+    const gate = new Promise<void>((resolve) => {
+      release = resolve
+    })
+    h.deps.message = {
+      list: () => RUNNING_TOOL_MESSAGES,
+      sync: () => {
+        syncs += 1
+        return gate
+      },
+    }
+    const data = build(h)
+    assert.equal(syncs, 1)
+
+    const first = data.refresh()
+    const second = data.refresh()
+    assert.equal(first, second)
+    assert.equal(syncs, 1)
+
+    release()
+    await first
+    await h.flush()
+    assert.equal(syncs, 1)
+    data.dispose()
+  })
+
+  test("a sync never blocks the commit and refreshes the action when it settles", async () => {
+    const h = harness()
+    h.setStatus("ses_child", "running")
+    const messages: unknown[] = []
+    let release: () => void = () => {}
+    const gate = new Promise<void>((resolve) => {
+      release = resolve
+    })
+    h.deps.message = { list: () => messages, sync: () => gate }
+    const data = build(h)
+
+    // The pass commits while the sync is still pending.
+    await data.refresh()
+    assert.equal(data.getState().subagents.rows[0].group, "active")
+    assert.deepEqual(data.getState().subagents.actions, {})
+
+    messages.push(RUNNING_TOOL_MESSAGES[0])
+    release()
+    await h.flush()
+
+    assert.deepEqual(data.getState().subagents.actions, ACTION)
+    assert.equal(h.counts.vcs, 1, "no extra refresh was needed")
+    data.dispose()
+  })
+
+  test("dispose stops the per-child work and suppresses a late settle commit", async () => {
+    const h = harness()
+    h.setStatus("ses_child", "running")
+    let syncs = 0
+    let lists = 0
+    let release: () => void = () => {}
+    const gate = new Promise<void>((resolve) => {
+      release = resolve
+    })
+    h.deps.message = {
+      list: () => {
+        lists += 1
+        return RUNNING_TOOL_MESSAGES
+      },
+      sync: () => {
+        syncs += 1
+        return gate
+      },
+    }
+    const data = build(h)
+    assert.equal(syncs, 1)
+    assert.equal(lists, 1)
+    const seen: unknown[] = []
+    data.subscribe((state) => seen.push(state))
+
+    data.dispose()
+    release()
+    await h.flush()
+    await assert.doesNotReject(data.refresh())
+    await h.flush()
+
+    assert.equal(seen.length, 0)
+    assert.equal(syncs, 1, "no sync starts after dispose")
+    assert.equal(lists, 1, "no recompute reads messages after dispose")
+    assert.equal(h.pendingTimers(), 0)
+    assert.equal(h.listenerCount(), 0)
+  })
+})

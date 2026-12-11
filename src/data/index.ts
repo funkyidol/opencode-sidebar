@@ -3,9 +3,10 @@
  * an injected dependency object.
  *
  * Nothing here imports the TUI, JSX or `solid-js`; the host injects
- * `data.session`, `data.location.vcs`, `client`, `data.on`, the routed session
- * id and the current location (P04 does that wiring). Tests inject fakes plus a
- * clock and a scheduler, so no renderer and no sleeping are needed.
+ * `data.session`, `data.job`, `data.session.message`, `data.location.vcs`,
+ * `client`, `data.on`, the routed session id and the current location (P04 does
+ * that wiring). Tests inject fakes plus a clock and a scheduler, so no renderer
+ * and no sleeping are needed.
  *
  * Refresh policy: event-driven (`session.execution.started`,
  * `session.execution.succeeded`, `vcs.branch.updated`) plus a bounded fallback
@@ -26,15 +27,28 @@
  * "clean" summary. Subagent recomputes are synchronous and never touch the
  * client; only git and diff fetch.
  *
+ * Subagent sources: `data.job.list` (experimental) is preferred when it yields
+ * at least one subagent; a missing, throwing or empty job list falls back to the
+ * session family plus status. Child message reads only feed the live action of
+ * active rows and never fail the section, and `data.session.message.sync` is
+ * coalesced per child to at most once per throttle window so a render or refresh
+ * cannot turn into a request storm.
+ *
  * Snapshots: every change builds a new deeply frozen `SidebarState` (sections,
  * row arrays and each row object), so callers may hold the object in a signal
  * and compare identity without risking mutation from a sibling section.
  */
 
+import { actionFromMessages } from "../derive/action.ts"
 import { buildDiffSummary, type DiffSummary } from "../derive/diff.ts"
 import { buildGitSummary, type GitSummary } from "../derive/git.ts"
 import type { SidebarOptions } from "../derive/options.ts"
-import { buildSubagentRows, type SubagentRow } from "../derive/subagents.ts"
+import {
+  buildSubagentRows,
+  type SubagentInput,
+  type SubagentRow,
+} from "../derive/subagents.ts"
+import { jobSubagentInputs } from "./jobs.ts"
 import {
   CLIENT_TIMEOUT_MS,
   FALLBACK_INTERVAL_MS,
@@ -51,9 +65,21 @@ import {
 } from "./session.ts"
 import { normalizeBranch, normalizeFiles } from "./vcs.ts"
 
+/** Live action of one active child, derived from its messages. */
+export type SubagentAction = {
+  label: string
+  startedAt?: number
+}
+
 export type SubagentSection = {
   rows: SubagentRow[]
   hiddenCount: number
+  /**
+   * Current action per active (running) child id. A child whose messages are
+   * missing, empty or unreadable simply has no entry; it never removes the row
+   * or fails the section.
+   */
+  actions: Readonly<Record<string, SubagentAction>>
 }
 
 export type SidebarErrors = {
@@ -77,6 +103,24 @@ export type SidebarState = {
  */
 export type SidebarDeps = {
   session: SessionSource
+  /**
+   * `data.job`: experimental background jobs owned by the session subtree. The
+   * primary subagent source when present; absent on hosts that do not expose
+   * it, in which case the session family is used instead. Optional, so every
+   * existing dependency object (including test fakes) stays assignable.
+   */
+  job?: {
+    list(id: string): unknown
+  }
+  /**
+   * `data.session.message`: a child's messages for the live action label.
+   * `sync` pulls messages the TUI has not loaded yet and is coalesced per child
+   * (see `syncChild`). Optional for the same reason as `job`.
+   */
+  message?: {
+    list(id: string): unknown
+    sync(id: string): Promise<void>
+  }
   vcs: {
     info(location: unknown): { branch?: { current?: string } } | undefined
   }
@@ -105,6 +149,7 @@ type Settled =
 const EMPTY_SUBAGENTS: SubagentSection = deepFreeze({
   rows: [],
   hiddenCount: 0,
+  actions: {},
 })
 
 /**
@@ -238,33 +283,146 @@ export function createSidebarData(
   }
 
   /**
-   * Recompute subagent rows from the injected session surface. Synchronous by
-   * design: the host's `data.session` store already holds family, status and
-   * cost, so no client call is needed to refresh this section.
+   * Recompute subagent rows. Synchronous by design: the host's `data.session`
+   * and `data.job` stores already hold family, status, cost and job status, so
+   * no client call is needed to refresh this section.
    *
-   * A failure returns no section and an error message, never an empty section:
-   * the caller keeps the last good rows, exactly as git and diff do, so one bad
-   * read cannot blank a populated tree.
+   * Source selection: the experimental `data.job.list` is preferred whenever it
+   * yields at least one subagent; a missing source, a throwing call, a non-array
+   * result or an empty list all fall back to the session family plus status.
+   * Job failures are *not* errors — they are the documented fallback trigger.
+   *
+   * A failure of the fallback path returns no section and an error message,
+   * never an empty section: the caller keeps the last good rows, exactly as git
+   * and diff do, so one bad read cannot blank a populated tree.
    */
   function computeSubagents(): { section?: SubagentSection; error?: string } {
     if (!options.subagents) {
       family = new Set()
       return { section: EMPTY_SUBAGENTS }
     }
+
+    const jobInputs = jobSubagentInputs(deps.job, deps.sessionID)
+
+    let ids: string[] = []
+    let familyError: unknown
     try {
-      const ids = familyOf(deps.session, deps.sessionID)
-      family = new Set(ids)
+      ids = familyOf(deps.session, deps.sessionID)
+    } catch (error) {
+      familyError = error
+    }
+
+    if (jobInputs.length > 0) {
+      // Event scoping follows both sources: a job child may not appear in
+      // `session.family` yet, and a family member may have no live job.
+      family = new Set([...ids, ...jobInputs.map((input) => input.id)])
+      return { section: buildSection(jobInputs) }
+    }
+
+    if (familyError !== undefined) {
+      // The previous family is kept (by not assigning it here): clearing it
+      // would silently ignore later events for sessions still in the tree.
+      return { error: describeError(familyError) }
+    }
+
+    family = new Set(ids)
+    try {
       return {
-        section: buildSubagentRows(
+        section: buildSection(
           ids.map((id) => toSubagentInput(deps.session, id)),
-          { max: options.maxSubagents },
         ),
       }
     } catch (error) {
-      // The previous family is kept: clearing it would silently ignore later
-      // events for sessions that are still in the tree.
       return { error: describeError(error) }
     }
+  }
+
+  /**
+   * Rows plus the live action of every active child.
+   *
+   * Only active rows are read: an idle or failed child has no current action by
+   * definition, and reading it would add calls for nothing. A missing message
+   * source, an empty list, a throwing `list` or a message set with no live tool
+   * part simply leaves that child out of `actions` — rows are never dropped and
+   * no error is recorded.
+   */
+  function buildSection(inputs: readonly SubagentInput[]): SubagentSection {
+    const built = buildSubagentRows(inputs, { max: options.maxSubagents })
+    const actions: Record<string, SubagentAction> = {}
+    for (const row of built.rows) {
+      if (row.group !== "active") continue
+      // Read what is loaded first, then ask the host to sync more; the commit
+      // never waits for that sync (see `syncChild`).
+      const action = currentAction(row.id)
+      if (action !== undefined) actions[row.id] = action
+      syncChild(row.id)
+    }
+    return { rows: built.rows, hiddenCount: built.hiddenCount, actions }
+  }
+
+  /** Current action of one child, tolerating a missing or hostile message list. */
+  function currentAction(childID: string): SubagentAction | undefined {
+    const message = deps.message
+    if (!message || typeof message.list !== "function") return undefined
+    let messages: unknown
+    try {
+      messages = message.list(childID)
+    } catch {
+      return undefined
+    }
+    const action = actionFromMessages(messages as readonly unknown[])
+    if (action === undefined) return undefined
+    return action.startedAt === undefined
+      ? { label: action.label }
+      : { label: action.label, startedAt: action.startedAt }
+  }
+
+  /**
+   * Coalesced per-child message sync.
+   *
+   * At most one sync is in flight per child and at most one starts per throttle
+   * window, so repeated refreshes (and the recompute a settled sync triggers)
+   * share the work instead of issuing a request per pass. The sync never blocks
+   * a commit: it runs detached and, when it settles, schedules the same
+   * coalesced subagent recompute that an execution event uses.
+   *
+   * A throwing or rejecting `sync` is swallowed: the child keeps its last known
+   * action and the section keeps its rows and its (absent) error flag.
+   */
+  const syncInFlight = new Map<string, Promise<void>>()
+  const lastSyncAt = new Map<string, number>()
+
+  function syncChild(childID: string): void {
+    const message = deps.message
+    if (disposed || !message || typeof message.sync !== "function") return
+    if (syncInFlight.has(childID)) return
+
+    const last = lastSyncAt.get(childID)
+    if (last !== undefined && clock() - last < THROTTLE_WINDOW_MS) return
+    lastSyncAt.set(childID, clock())
+
+    let settled: Promise<void>
+    try {
+      settled = Promise.resolve(message.sync(childID))
+    } catch {
+      return
+    }
+    syncInFlight.set(childID, settled)
+
+    const finish = (): void => {
+      if (syncInFlight.get(childID) === settled) syncInFlight.delete(childID)
+    }
+    settled.then(
+      () => {
+        finish()
+        // Recompute through the existing coalescing so a burst of children
+        // settling together produces one commit.
+        if (disposed || subagentTickPending) return
+        subagentTickPending = true
+        void Promise.resolve().then(commitSubagents)
+      },
+      finish,
+    )
   }
 
   const seeded = computeSubagents()
@@ -491,6 +649,12 @@ export function createSidebarData(
     if (disposed) return
     disposed = true
     engine.dispose()
+    // Per-child sync bookkeeping dies with the store: a sync that is still in
+    // flight cannot cancel, but its settle handler sees `disposed` and commits
+    // nothing. Clearing the maps also stops a stale throttle timestamp from
+    // ever mattering.
+    syncInFlight.clear()
+    lastSyncAt.clear()
     for (const off of unsubscribers.splice(0)) {
       try {
         off()

@@ -47,7 +47,7 @@ phases:
   - id: P02
     name: Jobs and message wiring with fallback
     depends_on: [P01]
-    phase_base: null
+    phase_base: 4f9bffbdfbc34457e29e15d6cffb50e3b01ffd60
     scope:
       - src/data/jobs.ts
       - src/data/session.ts
@@ -71,7 +71,7 @@ phases:
         cwd: /Users/kshitij/git/opencode-sidebar
         timeout_s: 300
         required: true
-    status: pending
+    status: verified
   - id: P03
     name: Active-first rendering with spinner and collapsed idle
     depends_on: [P02]
@@ -203,7 +203,7 @@ Turn the subagent section from a flat list into a live view: active subagents at
 
 ### P02
 
-- Not started.
+- 2026-12-11: verified, 2/2 checks (typecheck, 231 tests). `job.list` is preferred when it yields at least one subagent, with the family + status path as the tested fallback; a throwing or empty job list falls back instead of erroring. Active children get an `actions` entry built from their own messages; per-child `message.sync` is coalesced on the existing throttle window and never blocks a commit. Unknown job statuses map to idle, never active.
 
 ### P03
 

@@ -251,7 +251,7 @@ phases:
         cwd: /Users/kshitij/git/opencode-sidebar
         timeout_s: 600
         required: true
-    status: blocked
+    status: verified
   - id: P08
     name: Finished rows must not advance
     depends_on: [P07]

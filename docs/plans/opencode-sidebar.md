@@ -64,7 +64,7 @@ phases:
   - id: P02
     name: Pure derivation layer
     depends_on: [P01]
-    phase_base: null
+    phase_base: f4ed96fabbfb88c321abab8cf80cd741fae4054b
     scope:
       - src/derive/options.ts
       - src/derive/text.ts
@@ -82,7 +82,7 @@ phases:
       - buildSubagentRows turns plain objects carrying id, parentID, agent, model, cost, status and start time into rows with a depth field, parents before children, siblings ordered by start time and a short status label.
       - buildSubagentRows honours maxSubagents and reports a hidden-row count instead of dropping rows silently.
       - buildGitSummary takes a branch string and a plain file list and returns branch text, changed-file count and add and delete totals, and an empty file list returns a clean row without throwing.
-      - buildDiffSummary returns at most maxDiffFiles rows with per-file add and delete counts plus an overflow row when the input is longer, and tolerates missing numeric fields.
+      - buildDiffSummary returns at most maxDiffFiles rows with per-file add and delete counts plus an overflow count (rendered as a row in P05) when the input is longer, and tolerates missing numeric fields.
       - Truncation helpers in src/derive/text.ts measure display columns, with tests covering exact width, over-width with an ellipsis and a width below the ellipsis.
       - No module under src/derive imports solid-js, @opencode/plugin, node builtins or the server client, so the layer is testable from plain objects.
       - Tests import sources with explicit .ts extensions and run under node --test tests/ on Node v26 with no transpiler.
@@ -97,7 +97,7 @@ phases:
         cwd: /Users/kshitij/git/opencode-sidebar
         timeout_s: 300
         required: true
-    status: pending
+    status: verified
   - id: P03
     name: Data wiring with injected context
     depends_on: [P02]
@@ -338,7 +338,9 @@ Ship `opencode-sidebar`, a TUI-only OpenCode plugin in this repo, that appends t
 
 - 2026-12-11, author, draft. No verdict yet.
 - 2026-12-11, reviewer, block. Blocking: P01 typecheck criterion contradictory with no local `solid-js`; npm peer auto-install; unproven loading mechanism and circular render proof. Major: type-stripping syntax, negative control without a command, unfixed perf budget, diff source inverted against research, two option parsers, `@opentui` overclaim, escalation gap for non-`cli.json` shapes.
-- 2026-12-11, coordinator, resolved. Re-ran the checks: npm 11 installs no peer package, so a typecheck with zero local `solid-js`/`@opentui` is achievable using `src/env.d.ts` shims (verified passing); `node --test tests/` discovers `.test.ts` on Node v26 (verified); per-phase checks now cover the negative control (`scripts/smoke.selftest.sh`), a numeric perf ceiling, a manual render proof in P06, `erasableSyntaxOnly`, a single options parser, `cli.json`-expressible loading with escalation, and working-copy diff as the default. Remaining reviewer minors are folded in or accepted as notes.
+- 2026-12-11, coordinator, resolved. Re-ran the checks: npm 11 installs no peer package (verified), `node --test tests/` discovers `.test.ts` on Node v26 (verified), `src/env.d.ts` shims typecheck with zero peers (verified). Per-phase checks now cover the negative control (`scripts/smoke.selftest.sh`), a numeric perf ceiling, a manual render proof in P06, `erasableSyntaxOnly`, a single options parser, `cli.json`-expressible loading with escalation, and working-copy diff as the default. Remaining reviewer minors are folded in or accepted as notes.
+- 2026-12-11, reviewer, P02, approve-with-changes. Blocking none. Major: `displayWidth` counted code points, not terminal columns, while P05's width assertion depends on it; cycle members could be emitted before their parent and the cycle test could not detect it. Minor: unguarded ids collapsed rows, git `changed` disagreed with the diff row set, non-finite `max` meant three different things, status vocabulary undocumented, plan phase log stale. All fixed and re-verified except the documentation-only items.
+- 2026-12-11, measurement, P01/P02: evidence and review both read the runner logs, not worker summaries.
 
 ## Phase log
 
@@ -349,7 +351,8 @@ Ship `opencode-sidebar`, a TUI-only OpenCode plugin in this repo, that appends t
 
 ### P02
 
-- Not started.
+- 2026-12-11: verified, 2/2 checks (typecheck, 80 unit tests). Delivered `src/derive/{options,text,subagents,git,diff}.ts` with a stable API: `parseOptions`, `displayWidth`/`truncate`, `buildSubagentRows`, `buildGitSummary`, `buildDiffSummary`. No TUI, client or node imports, so `node --test` covers the layer honestly.
+- Review round 1 (approve-with-changes) found: code-point width instead of terminal columns, cycle members emitted before their parent, unguarded ids collapsing rows, `changed` counting entries the diff section skips, and three different meanings for a non-finite `max`. All five fixed plus throwing-getter hardening; re-verified at 80 tests. `truncate` is now column-correct: a CJK/emoji row can no longer overflow the width P05 asserts.
 
 ### P03
 

@@ -1,7 +1,7 @@
 ---
 schema: 1
 plan: opencode-sidebar
-status: approved
+status: complete
 profile: standard
 research: [docs/research/opencode-sidebar-feasibility.md]
 created: "2026-12-11"
@@ -285,7 +285,7 @@ final_checks:
     cwd: /Users/kshitij/git/opencode-sidebar
     timeout_s: 60
     required: false
-final_status: pending
+final_status: verified
 ---
 
 # OpenCode TUI sidebar: subagents, git and diff sections
@@ -396,4 +396,29 @@ Ship `opencode-sidebar`, a TUI-only OpenCode plugin in this repo, that appends t
 
 ## Outcome
 
-- Not shipped. Pending execution and a `final_status` of verified.
+Shipped in this repo, verified by the runner: all six phases and the final checks
+(4/4). `opencode-sidebar` is a TUI-only plugin with no build step and no runtime
+dependencies, loaded from `cli.json` by absolute directory path.
+
+What it does: appends three independently toggleable sections to `sidebar.content`
+— subagent tree with status/agent/cost, git branch with changed-file count and
++adds/−dels, per-file diff summary with overflow — plus a one-line summary on
+`sidebar.footer`. Options: `subagents`, `git`, `diff`, `maxSubagents`,
+`maxDiffFiles`, `diffSource` (`working` default, `session` for the turn diff).
+
+Evidence: 177 unit tests, a pseudo-tty smoke test that fails if a section
+registers but draws nothing, a self-test proving the harness rejects a broken
+plugin, a perf guard (200 rows / 500 files, measured ~0.06 ms / ~0.08 ms against
+5 ms / 8 ms ceilings), and a live-config script with dry-run and rollback.
+
+Not done here: the live apply. `bash scripts/live-config.sh --apply` writes the
+`plugins` entry into `~/.config/opencode/cli.json` and needs a human step; the
+interactive look that proves the sidebar is visible (and the `auto` width
+threshold) is recorded as pending in `docs/notes/verification.md`. Rollback is
+`bash scripts/live-config.sh --rollback --apply`, or deleting the repo.
+
+Known limits: the sidebar API exposes no band width, so `bandWidth` clamps to a
+documented 16..44 range rather than measuring; subagent rows are recomputed from
+`session.family` plus `session.execution.*` events, so a status change without an
+event can lag until the next refresh; `JSX` intrinsics are loosely typed through
+`src/env.d.ts`, so a wrong prop name is a runtime surprise, not a type error.

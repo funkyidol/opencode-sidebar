@@ -90,3 +90,31 @@ header claimed dry-run by default, so invoking it with no flags wrote the config
 instead of printing the diff. The default is now `dry`; `--apply` is the only way
 to write. The check `bash scripts/live-config.sh --dry-run` could not catch this
 because it passes the flag explicitly.
+
+## Subagent status upgrade (sidebar-subagent-status)
+
+The subagent section now orders rows active-first, folds idle rows behind a
+`▸ N idle` summary while something is running, and shows the active row's current
+tool action and elapsed time with a braille spinner.
+
+Smoke evidence (headless, demo fixture):
+
+```
+sections=subagents,footer,git,diff render=true width=44
+active=1 frame=334 rendered=subagents:4,footer:1,git:2,diff:2
+```
+
+`active` and `frame` are written by the marker in `src/tui.tsx`. The harness fails
+with `active-rows-not-rendered` or `spinner-frame-not-advanced` when they are
+wrong, so the smoke test proves the new view renders and animates, not just that
+the section registered.
+
+`OPENCODE_SIDEBAR_DEMO=1` prepends one synthetic active row and one idle row. It
+is read as the literal string `"1"` only, and the smoke harness is the only caller
+that sets it; a normal run never shows synthetic agents. Without it a headless
+session has no subagents at all, so the active row, the spinner and the collapse
+row would never be exercised.
+
+Still needs an interactive look: spinner smoothness, and whether the action label
+is readable at 44 columns. The P03 layout note records that title and action share
+the flexible remainder, which is tight at the band maximum.

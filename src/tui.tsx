@@ -26,9 +26,9 @@
  * Marker: written only when `OPENCODE_SIDEBAR_MARKER` is set. A live run with
  * the variable unset therefore does no filesystem I/O and never writes into the
  * project. When it is set, the marker is written at registration with the
- * section ids, again on the first render (and sparsely after) with the effective
- * width and the per-section rendered row counts, and once more on teardown with
- * `disposed: true`.
+ * section ids, again on render with the effective width, the per-section
+ * rendered row counts, the active subagent row count and the spinner frame
+ * index, and once more on teardown with `disposed: true`.
  */
 
 import { mkdirSync, writeFileSync } from "node:fs"
@@ -47,7 +47,7 @@ import { parseOptions, type SidebarOptions } from "./derive/options.ts"
 import { diffLineCount, DiffSection } from "./sections/diff.tsx"
 import { footerLineCount, FooterSection } from "./sections/footer.tsx"
 import { gitLineCount, GitSection } from "./sections/git.tsx"
-import { SubagentsSection, subagentLineCount } from "./sections/subagents.tsx"
+import { SubagentsSection, spinnerTicks, subagentActiveCount, subagentLineCount } from "./sections/subagents.tsx"
 import { ERROR_MUTED, errorLine, safeRender } from "./sections/safe.ts"
 
 /** Stable plugin id; the live config and the smoke harness rely on it. */
@@ -82,7 +82,20 @@ type Marker = {
   width: number
   /** Row counts actually rendered per section. */
   rendered: Record<SectionID, number>
+  /**
+   * Active subagent rows in the last subagents render, and the spinner tick
+   * count that render drew. Both stay `0` until that section renders, so a
+   * marker claiming an active row without a frame advance is a harness failure.
+   */
+  active: number
+  frame: number
   disposed?: boolean
+}
+
+/** Live evidence a section can add to the marker on every render. */
+type MarkerEvidence = {
+  readonly active?: number
+  readonly frame?: number
 }
 
 /** Everything a section render needs; the shell owns store and width access. */
@@ -101,6 +114,11 @@ type SectionSpec = {
   readonly enabled: (options: SidebarOptions) => boolean
   /** Rendered row count, from the same conditions the section draws. */
   readonly rows: (state: SidebarState, options: SidebarOptions) => number
+  /** Optional live evidence recorded next to the row count. */
+  readonly evidence?: (
+    state: SidebarState,
+    options: SidebarOptions,
+  ) => MarkerEvidence
   readonly render: (context: SectionContext) => unknown
 }
 
@@ -118,6 +136,11 @@ const SECTIONS: readonly SectionSpec[] = [
     slot: "sidebar.content",
     enabled: (options) => options.subagents,
     rows: (state, options) => subagentLineCount(state, options.maxSubagents),
+    evidence: (state, options) => ({
+      active: subagentActiveCount(state, options.maxSubagents),
+      frame: spinnerTicks(),
+    }),
+
     render: ({ store, options, width }) => (
       <SubagentsSection
         store={store}
@@ -200,6 +223,8 @@ export default Plugin.define({
       pid: process.pid,
       width: width(),
       rendered: { subagents: 0, git: 0, diff: 0, footer: 0 },
+      active: 0,
+      frame: 0,
     }
 
     const writeMarker = () => {
@@ -215,16 +240,31 @@ export default Plugin.define({
 
     /**
      * Record one render: bump the counter, record the section's rendered row
-     * count and the effective width, and rewrite the marker on the first render
-     * so the smoke harness can observe `render: true`. Later writes are sparse,
-     * so a hot slot cannot become a write storm.
+     * count, the effective width and any evidence the section supplies (the
+     * subagent active count and spinner frame), and rewrite the marker so the
+     * smoke harness can observe `render: true`. Writes are sparse — the first
+     * render, the first spinner tick and every 50th render — so a hot slot
+     * cannot become a write storm. This only ever runs with a marker path, i.e.
+     * under the harness.
      */
-    const noteRender = (sectionID: SectionID, lineCount: number) => {
+    const noteRender = (
+      sectionID: SectionID,
+      lineCount: number,
+      evidence?: MarkerEvidence,
+    ) => {
       marker.renders += 1
       marker.render = true
       marker.width = width()
       marker.rendered[sectionID] = lineCount
-      if (marker.renders === 1 || marker.renders % 50 === 0) writeMarker()
+      if (evidence?.active !== undefined) marker.active = evidence.active
+      if (evidence?.frame !== undefined) marker.frame = evidence.frame
+      if (
+        marker.renders === 1 ||
+        marker.renders % 50 === 0 ||
+        marker.frame === 1
+      ) {
+        writeMarker()
+      }
     }
 
     // Structurally assignable to SidebarDeps; `on` needs the documented cast.
@@ -251,9 +291,11 @@ export default Plugin.define({
         // One bad section becomes one error row; its siblings keep drawing.
         return safeRender(
           () => {
-            noteRender(spec.id, spec.rows(store.getState(), options))
+            const state = store.getState()
+            noteRender(spec.id, spec.rows(state, options), spec.evidence?.(state, options))
             return spec.render({ store, options, width })
           },
+
           (error) => (
             <text fg={ERROR_MUTED}>{errorLine(spec.id, error, width())}</text>
           ),
@@ -293,6 +335,9 @@ export default Plugin.define({
       // run, and `disposed` is recorded for the harness.
       if (MARKER_PATH !== undefined) {
         marker.disposed = true
+        // Read the count after the sections unmount: the timer stops, the counter
+        // stays, so the harness can prove the spinner ran.
+        marker.frame = spinnerTicks()
         writeMarker()
       }
     }

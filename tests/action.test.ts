@@ -340,29 +340,30 @@ describe("actionFromMessages", () => {
 
 describe("formatElapsed", () => {
   test("formats the documented boundaries", () => {
-    assert.equal(formatElapsed(1000, 1000), "0s")
-    assert.equal(formatElapsed(1000, 1042), "42s")
-    assert.equal(formatElapsed(1000, 1059), "59s")
-    assert.equal(formatElapsed(1000, 1060), "1m 00s")
-    assert.equal(formatElapsed(1000, 1065), "1m 05s")
-    assert.equal(formatElapsed(1000, 4599), "59m 59s")
-    assert.equal(formatElapsed(1000, 4600), "1h 00m")
-    assert.equal(formatElapsed(1000, 4720), "1h 02m")
+    // Epoch milliseconds, as the host reports them.
+    assert.equal(formatElapsed(1_000_000, 1_000_000), "0s")
+    assert.equal(formatElapsed(1_000_000, 1_042_000), "42s")
+    assert.equal(formatElapsed(1_000_000, 1_059_000), "59s")
+    assert.equal(formatElapsed(1_000_000, 1_060_000), "1m 00s")
+    assert.equal(formatElapsed(1_000_000, 1_065_000), "1m 05s")
+    assert.equal(formatElapsed(1_000_000, 4_599_000), "59m 59s")
+    assert.equal(formatElapsed(1_000_000, 4_600_000), "1h 00m")
+    assert.equal(formatElapsed(1_000_000, 4_720_000), "1h 02m")
   })
 
   test("tolerates malformed and future start times", () => {
-    assert.equal(formatElapsed(undefined, 1000), "0s")
-    assert.equal(formatElapsed(Number.NaN, 1000), "0s")
-    assert.equal(formatElapsed(Number.POSITIVE_INFINITY, 1000), "0s")
-    assert.equal(formatElapsed(1000, Number.NaN), "0s")
-    assert.equal(formatElapsed(1000, Number.POSITIVE_INFINITY), "0s")
-    assert.equal(formatElapsed(2000, 1000), "0s")
-    assert.equal(formatElapsed(-5, 5), "10s")
+    assert.equal(formatElapsed(undefined, 1_000_000), "0s")
+    assert.equal(formatElapsed(Number.NaN, 1_000_000), "0s")
+    assert.equal(formatElapsed(Number.POSITIVE_INFINITY, 1_000_000), "0s")
+    assert.equal(formatElapsed(1_000_000, Number.NaN), "0s")
+    assert.equal(formatElapsed(1_000_000, Number.POSITIVE_INFINITY), "0s")
+    assert.equal(formatElapsed(2_000_000, 1_000_000), "0s")
+    assert.equal(formatElapsed(1_000_000, 1_010_000), "10s")
   })
 
   test("keeps counting past a day without going negative", () => {
-    assert.equal(formatElapsed(0, 3_600_000), "1000h 00m")
-    assert.equal(formatElapsed(0, 86_400), "24h 00m")
-    assert.equal(formatElapsed(0, 90_061), "25h 01m")
+    assert.equal(formatElapsed(0, 3_600_000), "1h 00m")
+    assert.equal(formatElapsed(0, 86_400_000), "24h 00m")
+    assert.equal(formatElapsed(0, 90_061_000), "25h 01m")
   })
 })

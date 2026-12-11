@@ -24,11 +24,22 @@
  * appears and cleared when the last one finishes or the section unmounts. The
  * interval writes the frame signal, so advancing a frame neither re-subscribes
  * to the store nor allocates another timer.
+ *
+ * Demo fixture: a headless smoke run has no live subagents, so the active row,
+ * the spinner and the collapsed idle row would never be drawn and the harness
+ * could not tell this section from a flat list. When, and only when,
+ * `OPENCODE_SIDEBAR_DEMO=1` is set in the environment, the section prepends two
+ * synthetic rows — one active (`demo subagent`, action `edit src/demo.ts`,
+ * elapsed from 65 s ago) and one idle — ahead of the real rows. The exact
+ * literal `1` is required, so a live run and a mistyped value both render only
+ * real agents. The fixture itself is pure (`demoRows`, `demoActions`), and the
+ * marker's row counts and active count go through the same layout, so the
+ * harness reads what is actually drawn.
  */
 
 import { createEffect, createSignal, onCleanup } from "solid-js"
 
-import type { SidebarData, SidebarState } from "../data/index.ts"
+import type { SidebarData, SidebarState, SubagentAction } from "../data/index.ts"
 import { formatElapsed } from "../derive/action.ts"
 import { isActiveSubagentRow, renderSubagentRow } from "../derive/columns.ts"
 import { collapseIdle, type SubagentRow } from "../derive/subagents.ts"
@@ -59,6 +70,70 @@ let ticks = 0
 /** Monotonic spinner tick count of the mounted section (0 when unmounted). */
 export function spinnerTicks(): number {
   return ticks
+}
+
+/** Placeholder rendered instead of an absent value, as in `derive/subagents.ts`. */
+const PLACEHOLDER = "–"
+
+/** Ids are reserved: a real row can never collide with a demo row. */
+export const DEMO_ACTIVE_ID = "demo-subagent-active"
+export const DEMO_IDLE_ID = "demo-subagent-idle"
+
+/** How long the demo's active row claims to have been running. */
+const DEMO_ELAPSED_MS = 65_000
+
+/**
+ * Synthetic rows for the headless harness: one active, one idle.
+ *
+ * Pure and clock-free: the same two rows on every call, so the layout the
+ * marker counts and the layout the component draws cannot disagree. Adding them
+ * is gated by `demoEnabled` in the callers, never here.
+ */
+export function demoRows(): SubagentRow[] {
+  return [
+    {
+      id: DEMO_ACTIVE_ID,
+      depth: 0,
+      title: "demo subagent",
+      agent: "build",
+      cost: PLACEHOLDER,
+      status: "run",
+      group: "active",
+      running: true,
+    },
+    {
+      id: DEMO_IDLE_ID,
+      depth: 0,
+      title: "demo idle",
+      agent: "explore",
+      cost: PLACEHOLDER,
+      status: "done",
+      group: "idle",
+      running: false,
+    },
+  ]
+}
+
+/**
+ * Current action for the demo's active row, started 65 s before `now`.
+ * Pure: the clock is injected, so elapsed formatting stays in the derive layer.
+ */
+export function demoActions(
+  now: number,
+): Record<string, SubagentAction> {
+  const startedAt =
+    typeof now === "number" && Number.isFinite(now) ? now - DEMO_ELAPSED_MS : 0
+  return { [DEMO_ACTIVE_ID]: { label: "edit src/demo.ts", startedAt } }
+}
+
+/** Demo rows are opt-in through the exact literal `1`. */
+export function demoEnabled(): boolean {
+  return process.env.OPENCODE_SIDEBAR_DEMO === "1"
+}
+
+/** Rows prepended to the real ones: none unless the demo variable is set. */
+function demoLayoutRows(): readonly SubagentRow[] {
+  return demoEnabled() ? demoRows() : []
 }
 
 /** Whole, non-negative row limit; malformed values render no rows. */
@@ -92,10 +167,15 @@ type SubagentLayout = {
  * summary row, so an idle list looks exactly as it did before this section had
  * a collapse behaviour.
  */
-function layoutOf(state: SidebarState, maxRows: number): SubagentLayout {
+function layoutOf(
+  state: SidebarState,
+  maxRows: number,
+  extra: readonly SubagentRow[] = [],
+): SubagentLayout {
   const limit = limitOf(maxRows)
-  const live = state.subagents.rows.some((row) => isActiveSubagentRow(row))
-  const collapsed = collapseIdle(state.subagents.rows, limit)
+  const all = [...extra, ...state.subagents.rows]
+  const live = all.some((row) => isActiveSubagentRow(row))
+  const collapsed = collapseIdle(all, limit)
   const rows = collapsed.rows.slice(0, limit)
   const beyondLimit = state.subagents.hiddenCount + collapsed.rows.length - rows.length
   return {
@@ -120,7 +200,7 @@ export function subagentLineCount(
   state: SidebarState,
   maxRows: number,
 ): number {
-  const layout = layoutOf(state, maxRows)
+  const layout = layoutOf(state, maxRows, demoLayoutRows())
   let lines = 1
   if (state.errors.subagents !== undefined) lines += 1
   else if (totalRows(state) === 0) lines += 1
@@ -128,6 +208,22 @@ export function subagentLineCount(
   if (layout.hiddenIdle > 0) lines += 1
   if (layout.overflow > 0) lines += 1
   return lines
+}
+
+/**
+ * Rows in the last would-be render that are active.
+ *
+ * Read from the same layout the component draws, including the opt-in demo
+ * rows, so the marker's `active` count is evidence about the screen and not
+ * about the source state. `0` is an honest answer.
+ */
+export function subagentActiveCount(
+  state: SidebarState,
+  maxRows: number,
+): number {
+  return layoutOf(state, maxRows, demoLayoutRows()).rows.filter((row) =>
+    isActiveSubagentRow(row),
+  ).length
 }
 
 export function SubagentsSection(props: SubagentsSectionProps) {
@@ -160,7 +256,9 @@ export function SubagentsSection(props: SubagentsSectionProps) {
   // step with what is live; it never reads `frame`, so a frame change does not
   // restart the timer or re-subscribe to the store.
   createEffect(() => {
-    const live = state().subagents.rows.some((row) => isActiveSubagentRow(row))
+    // The same layout that renders: demo rows are injected after the store, so
+    // checking only `state()` would leave a demo active row without a spinner.
+    const live = layout().rows.some((row) => isActiveSubagentRow(row))
     if (!live) {
       stopTicking()
       return
@@ -173,15 +271,17 @@ export function SubagentsSection(props: SubagentsSectionProps) {
   })
 
   onCleanup(() => {
+    // Stop the timer but keep the count: it is evidence for the smoke marker and
+    // the process is done with it once the section unmounts.
     stopTicking()
-    ticks = 0
   })
 
   const columns = () => limitOf(props.width())
 
-  const layout = () => layoutOf(state(), limitOf(props.maxRows))
+  const layout = () => layoutOf(state(), limitOf(props.maxRows), demoLayoutRows())
 
-  const total = () => totalRows(state())
+  const total = () => totalRows(state()) + (demoEnabled() ? demoRows().length : 0)
+
 
   const error = () => state().errors.subagents
 
@@ -193,9 +293,11 @@ export function SubagentsSection(props: SubagentsSectionProps) {
    */
   const rows = () => {
     const width = columns()
-    const actions = state().subagents.actions
-    const tick = frame()
     const now = Date.now()
+    const actions = demoEnabled()
+      ? { ...demoActions(now), ...state().subagents.actions }
+      : state().subagents.actions
+    const tick = frame()
     let activeIndex = 0
     return layout().rows.map((row) => {
       const active = isActiveSubagentRow(row)

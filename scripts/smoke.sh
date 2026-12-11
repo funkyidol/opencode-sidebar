@@ -30,6 +30,13 @@
 #     pass. The footer always renders one row, so a non-empty footer string
 #     counts as 1. Registration without a render is a harness failure (exit 3),
 #     not silently downgraded; the fallback decision belongs to the coordinator.
+#   * The subagent view is proved by evidence, not by a live agent: the launched
+#     TUI gets OPENCODE_SIDEBAR_DEMO=1, which makes the section prepend one
+#     active and one idle synthetic row. validate.mjs then requires
+#     `active >= 1` (an active row was drawn) and `frame > 0` (the spinner tick
+#     advanced), alongside the existing row-count and width checks. Unset the
+#     variable and the section draws only real agents, so a normal run can never
+#     show the fixture.
 #
 # Only the repo-local .smoke/ working directory is written. The TUI started here
 # is the only process ever signalled: its pid and that process tree. Shared or
@@ -176,6 +183,15 @@ if (marker.render === true) {
   if (!Number.isInteger(marker.width) || marker.width < 1) {
     fail(`width-not-reported got=${JSON.stringify(marker.width)}`)
   }
+  // The subagent view has to be proved, not assumed: an active row must have
+  // been drawn and the spinner tick must have advanced. Both stay 0 when the
+  // section only renders a flat list or the tick never fires.
+  if (!Number.isInteger(marker.active) || marker.active < 1) {
+    fail(`active-rows-not-rendered want>=1 got=${JSON.stringify(marker.active)}`)
+  }
+  if (!Number.isInteger(marker.frame) || marker.frame < 1) {
+    fail(`spinner-frame-not-advanced want>0 got=${JSON.stringify(marker.frame)}`)
+  }
 }
 
 console.log(
@@ -188,6 +204,8 @@ console.log(
     `render=${marker.render}`,
     `renders=${marker.renders}`,
     `width=${marker.width}`,
+    `active=${marker.active}`,
+    `frame=${marker.frame}`,
     `rendered=${marker.sections
       .map((id) => `${id}:${marker.rendered?.[id] ?? 0}`)
       .join(",")}`,
@@ -230,6 +248,7 @@ while [ "$attempt" -le "$ATTEMPTS" ]; do
     cd "$ROOT" || exit 1
     OPENCODE_CLI_CONFIG_CONTENT="$CONFIG" \
       OPENCODE_SIDEBAR_MARKER="$MARKER" \
+      OPENCODE_SIDEBAR_DEMO=1 \
       script -q /dev/null sh -c \
         "stty cols $COLS rows $ROWS 2>/dev/null; exec opencode -s $SESSION_ID" \
       < /dev/null > "$log" 2>&1

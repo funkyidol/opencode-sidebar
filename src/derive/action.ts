@@ -180,9 +180,10 @@ export function formatElapsed(
 ): string {
   if (startedAt === undefined) return "0s"
   if (!Number.isFinite(startedAt) || !Number.isFinite(now)) return "0s"
-  const elapsed = now - startedAt
-  if (!Number.isFinite(elapsed) || elapsed <= 0) return "0s"
-  const seconds = Math.floor(elapsed)
+  // Host timestamps are epoch milliseconds, so the delta is in milliseconds.
+  const elapsedMs = now - startedAt
+  if (!Number.isFinite(elapsedMs) || elapsedMs <= 0) return "0s"
+  const seconds = Math.floor(elapsedMs / 1000)
   if (seconds < 60) return `${seconds}s`
   if (seconds < 3600) {
     return `${Math.floor(seconds / 60)}m ${pad2(seconds % 60)}s`

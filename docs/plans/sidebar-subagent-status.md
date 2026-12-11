@@ -13,7 +13,13 @@ budget:
   max_phases: 8
   max_repair_attempts: 2
   max_review_rounds: 2
-amendments: []
+amendments:
+  - phase: P04
+    paths:
+      - src/sections/subagents.tsx
+      - src/derive/action.ts
+      - tests/action.test.ts
+    reason: formatElapsed treated a millisecond delta as seconds, so a 65 s subagent reported 18h 03m; the P04 fixture test caught it and the fix belongs with the phase that exposes it. Headless smoke has no live subagents, so the spinner and collapse row would never render. A demo fixture, opt-in through an environment variable, lets the harness prove the new rows and the frame advance without pretending a real run produced them.
 phases:
   - id: P01
     name: Derivation for ordering, collapsing and current action
@@ -101,15 +107,16 @@ phases:
   - id: P04
     name: Integration, marker evidence and verification
     depends_on: [P03]
-    phase_base: null
+    phase_base: d01c60fee838471cf325687dc3f287302053384d
     scope:
       - src/tui.tsx
       - scripts/smoke.sh
       - docs/notes/verification.md
       - tests/smoke-marker.test.ts
     acceptance:
-      - The marker records the last spinner frame index alongside the rendered row counts, and scripts/smoke.sh fails when an expected active section renders without any frame advance.
-      - A full smoke run reports all four sections, the frame index greater than zero, and the effective band width.
+      - The marker records the last spinner frame index and the number of active rows alongside the rendered row counts, and scripts/smoke.sh fails when it reports active rows without any frame advance.
+      - With OPENCODE_SIDEBAR_DEMO=1 the section renders two synthetic subagents, one active with an action and elapsed time and one idle, so the harness can prove the active row, the spinner advance and the collapsed idle row. The fixture is inert unless that variable is set, so a real run never shows synthetic agents.
+      - A full smoke run reports all four sections, an active count of at least one, a frame index greater than zero, and the effective band width.
       - docs/notes/verification.md records the new behaviour, the smoke evidence and what still needs an interactive look.
       - The plan records the outcome and the final checks pass.
     checks:
@@ -127,6 +134,35 @@ phases:
         command: EXPECT_SECTIONS=subagents,footer,git,diff bash scripts/smoke.sh
         cwd: /Users/kshitij/git/opencode-sidebar
         timeout_s: 600
+        required: true
+    status: verified
+  - id: P05
+    name: Two-line subagent names
+    depends_on: [P04]
+    phase_base: null
+    scope:
+      - src/derive/text.ts
+      - src/derive/columns.ts
+      - src/sections/subagents.tsx
+      - tests/text.test.ts
+      - tests/columns.test.ts
+    acceptance:
+      - A pure wrapColumns(text, width, maxLines) returns at most maxLines lines, measures terminal columns, breaks on spaces where possible and mid-word when a single token exceeds the line, and ellipsizes only the last line when the text does not fit.
+      - wrapColumns never returns a line wider than width, handles width 0 and 1 deterministically, and is safe for CJK and emoji.
+      - An active subagent row renders exactly two lines. Line one is spinner, indent, agent and as much of the name as the band allows, with nothing else competing for width; line two is indented under the name and carries the rest of the name, then the action, then the elapsed time.
+      - The name ellipsizes only after both lines are full, so a name shows materially more text than the current single-line row at the same width; a short name leaves line two for the action and elapsed.
+      - Cost and status stay visible on line two when the band allows, and are dropped whole rather than clipped at narrow widths; no rendered line exceeds the band width at 16, 24 or 44 columns.
+      - Idle and failed rows stay single-line, and the collapsed idle summary row is unchanged.
+    checks:
+      - id: typecheck
+        command: npx tsc --noEmit -p tsconfig.json
+        cwd: /Users/kshitij/git/opencode-sidebar
+        timeout_s: 180
+        required: true
+      - id: unit
+        command: node --test tests/
+        cwd: /Users/kshitij/git/opencode-sidebar
+        timeout_s: 300
         required: true
     status: pending
 final_checks:
@@ -212,7 +248,9 @@ Turn the subagent section from a flat list into a live view: active subagents at
 
 ### P04
 
-- Not started.
+- 2026-12-11: verified, 3/3 checks (typecheck, 247 tests, smoke with `active=1 frame=334`). Marker records `active` and `frame`; the harness fails when an active row renders without a frame advance; `OPENCODE_SIDEBAR_DEMO=1` gives the headless run one synthetic active and one idle row, inert in normal runs.
+- Two defects were found and fixed while finishing the phase: the tick effect only inspected store rows, so a demo active row never started the interval; and the counter was zeroed on unmount, so the teardown marker always reported `frame=0`. The counter now survives unmount and teardown reads it.
+- Also fixed here (amended scope): `formatElapsed` treated a millisecond epoch delta as seconds, so a 65 second subagent reported `18h 03m`. Its tests used second-scale numbers and could not catch it; they now use epoch milliseconds.
 
 ## Outcome
 

@@ -1,0 +1,372 @@
+---
+schema: 1
+plan: opencode-sidebar
+status: approved
+profile: standard
+research: [docs/research/opencode-sidebar-feasibility.md]
+created: "2026-12-11"
+base_revision: HEAD
+preexisting_dirty: []
+git:
+  checkpoints: none
+budget:
+  max_phases: 8
+  max_repair_attempts: 2
+  max_review_rounds: 2
+amendments: []
+phases:
+  - id: P01
+    name: Package skeleton and load spike
+    depends_on: []
+    phase_base: null
+    scope:
+      - package.json
+      - package-lock.json
+      - tsconfig.json
+      - .gitignore
+      - src/tui.tsx
+      - src/env.d.ts
+      - scripts/smoke.sh
+      - scripts/smoke.selftest.sh
+      - docs/notes/plugin-loading.md
+    acceptance:
+      - npm install succeeds with npm only and produces a lockfile; typescript and @opencode/plugin pinned at 2.5.1 are the only devDependencies and dependencies is empty. npm 11 skips the peer set (solid-js, @opentui/*, electron, vite), verified on 2026-12-11, so no peer package lands in node_modules.
+      - The package declares exports with the subpath ./tui mapped to ./src/tui.tsx and declares no build, bundler or postinstall script.
+      - tsconfig.json sets target ES2022, module preserve, moduleResolution bundler, jsx preserve with no jsxImportSource, strict, noEmit, skipLibCheck, allowImportingTsExtensions and erasableSyntaxOnly, and includes only src.
+      - src/env.d.ts declares the ambient JSX.IntrinsicElements the sections use plus a module "solid-js" shim for the primitives it uses, and nothing under src imports solid-js or @opentui at runtime. Verified 2026-12-11: this configuration typechecks a TSX slot component with no solid-js or @opentui package installed.
+      - npx tsc --noEmit -p tsconfig.json passes against the skeleton module.
+      - The default export is Plugin.define with a stable id, and setup appends one marker section to sidebar.content and keeps the returned unregister function.
+      - With the TUI launched in a pseudo-tty under OPENCODE_CLI_CONFIG_CONTENT, the marker file (inside the repo, default .smoke/marker.json, overridable through OPENCODE_SIDEBAR_MARKER) reports loaded true, typeof ctx.ui.slot, the registered slot names, whether a render ran and a render-call counter.
+      - The spike records in docs/notes/plugin-loading.md which cli.json shape loads a local plugin by absolute path, and whether the sidebar.content render function is observable in a headless pseudo-tty.
+      - If the render is not observable in a pseudo-tty, that record states it plainly and the automated proof downgrades to slot registration plus a successful append call; rendered output is then proven once by the approval-gated manual check in P06 and recorded in docs/notes/verification.md.
+      - The recorded loading shape must be expressible in cli.json as a plugin entry by absolute path. If only the plugins/ discovery directory works, P01 stops and escalates with an amendment instead of letting the live-config step fail at P06.
+      - If no tested config shape loads the plugin, P01 stops and escalates instead of drifting toward P06.
+      - scripts/smoke.sh retries inside the script, making up to 3 attempts with a bounded marker wait, deleting the marker before each attempt, terminating the TUI after a fixed window, and failing only when all attempts fail.
+      - scripts/smoke.sh fails on any captured line matching its documented plugin-load error patterns, and it touches no path outside the repo and the temp config directory it creates.
+      - Three consecutive runs of bash scripts/smoke.sh pass and a deliberately broken src/tui.tsx copy makes it fail, so the harness is not a pass-through. The negative control ships as scripts/smoke.selftest.sh, which builds the broken copy inside the temp directory and asserts a non-zero exit; it never modifies src/.
+    checks:
+      - id: typecheck
+        command: npx tsc --noEmit -p tsconfig.json
+        cwd: /Users/kshitij/git/opencode-sidebar
+        timeout_s: 180
+        required: true
+      - id: smoke-load
+        command: bash scripts/smoke.sh
+        cwd: /Users/kshitij/git/opencode-sidebar
+        timeout_s: 600
+        required: true
+      - id: smoke-selftest
+        command: bash scripts/smoke.selftest.sh
+        cwd: /Users/kshitij/git/opencode-sidebar
+        timeout_s: 600
+        required: true
+    status: pending
+  - id: P02
+    name: Pure derivation layer
+    depends_on: [P01]
+    phase_base: null
+    scope:
+      - src/derive/options.ts
+      - src/derive/text.ts
+      - src/derive/subagents.ts
+      - src/derive/git.ts
+      - src/derive/diff.ts
+      - tests/options.test.ts
+      - tests/text.test.ts
+      - tests/subagents.test.ts
+      - tests/git.test.ts
+      - tests/diff.test.ts
+    acceptance:
+      - parseOptions accepts undefined, a partial object and a hostile object, and always returns booleans for subagents, git and diff plus integer row limits, defaulting to all three enabled.
+      - Limits are clamped so zero, negative, non-integer, NaN and oversized values fall back to a documented default or ceiling, and each case has a test.
+      - buildSubagentRows turns plain objects carrying id, parentID, agent, model, cost, status and start time into rows with a depth field, parents before children, siblings ordered by start time and a short status label.
+      - buildSubagentRows honours maxSubagents and reports a hidden-row count instead of dropping rows silently.
+      - buildGitSummary takes a branch string and a plain file list and returns branch text, changed-file count and add and delete totals, and an empty file list returns a clean row without throwing.
+      - buildDiffSummary returns at most maxDiffFiles rows with per-file add and delete counts plus an overflow row when the input is longer, and tolerates missing numeric fields.
+      - Truncation helpers in src/derive/text.ts measure display columns, with tests covering exact width, over-width with an ellipsis and a width below the ellipsis.
+      - No module under src/derive imports solid-js, @opencode/plugin, node builtins or the server client, so the layer is testable from plain objects.
+      - Tests import sources with explicit .ts extensions and run under node --test tests/ on Node v26 with no transpiler.
+    checks:
+      - id: typecheck
+        command: npx tsc --noEmit -p tsconfig.json
+        cwd: /Users/kshitij/git/opencode-sidebar
+        timeout_s: 180
+        required: true
+      - id: unit
+        command: node --test tests/
+        cwd: /Users/kshitij/git/opencode-sidebar
+        timeout_s: 300
+        required: true
+    status: pending
+  - id: P03
+    name: Data wiring with injected context
+    depends_on: [P02]
+    phase_base: null
+    scope:
+      - src/data/session.ts
+      - src/data/vcs.ts
+      - src/data/refresh.ts
+      - src/data/index.ts
+      - tests/session.test.ts
+      - tests/vcs.test.ts
+      - tests/refresh.test.ts
+    acceptance:
+      - createSidebarData takes an injected context and options, so tests can supply fakes for data.session.family, data.session.status, data.session.cost, data.location.vcs.info, data.on and the client methods vcs.status and session.diff.
+      - Subagent rows are seeded from family and status for the active session ID and recomputed when session.execution.started or session.execution.succeeded fires for a session inside that family.
+      - The git summary takes branch from location.vcs.info(location) and counts from client.vcs.status, refreshing on vcs.branch.updated plus a fallback interval governed by a documented throttle window.
+      - Diff rows default to the working copy from client.vcs.status, matching the research recommendation, and use client.session.diff only when options.diffSource is "session".
+      - Refreshes coalesce, so two triggers inside one throttle window produce one client call and concurrent calls share one in-flight promise, asserted by call counts on the fake client.
+      - A rejected client promise or rejecting event handler yields an empty section state with an error flag and never throws out of the data layer, with tests covering rejection for both client methods.
+      - Every subscription exposes a dispose function that removes the fake listeners, asserted in tests.
+      - No module under src/data imports TUI or JSX code, so node --test covers it without a renderer.
+    checks:
+      - id: typecheck
+        command: npx tsc --noEmit -p tsconfig.json
+        cwd: /Users/kshitij/git/opencode-sidebar
+        timeout_s: 180
+        required: true
+      - id: unit
+        command: node --test tests/
+        cwd: /Users/kshitij/git/opencode-sidebar
+        timeout_s: 300
+        required: true
+    status: pending
+  - id: P04
+    name: Subagent section and footer summary
+    depends_on: [P03]
+    phase_base: null
+    scope:
+      - src/sections/subagents.tsx
+      - src/sections/footer.tsx
+      - src/derive/footer.ts
+      - src/tui.tsx
+      - tests/footer.test.ts
+    acceptance:
+      - src/derive/footer.ts turns derived state into one bounded line with branch, changed-file count and add and delete totals, with unit tests for clean, dirty and error states.
+      - The subagent section renders a header plus at most maxSubagents rows showing depth indentation, truncated title, agent, cost and status, and renders one quiet placeholder when the family is empty.
+      - With options.subagents false the section is not registered at all, and that toggle rule is expressed once so the P05 sections reuse it.
+      - src/tui.tsx registers exactly one append handler on sidebar.content for the subagent section and one on sidebar.footer for the summary, keeps both unregister functions and calls them on teardown.
+      - Registration order is stable, each section id is written to the marker file at registration time (not render time, so a headless run still proves coverage), and render invocations only increment a counter.
+      - The footer line is truncated to the current width and never exceeds one row.
+      - The smoke harness compares registered ids against EXPECT_SECTIONS and fails when an id is missing or unexpected.
+    checks:
+      - id: typecheck
+        command: npx tsc --noEmit -p tsconfig.json
+        cwd: /Users/kshitij/git/opencode-sidebar
+        timeout_s: 180
+        required: true
+      - id: unit
+        command: node --test tests/
+        cwd: /Users/kshitij/git/opencode-sidebar
+        timeout_s: 300
+        required: true
+      - id: smoke-sections
+        command: EXPECT_SECTIONS=subagents,footer bash scripts/smoke.sh
+        cwd: /Users/kshitij/git/opencode-sidebar
+        timeout_s: 600
+        required: true
+    status: pending
+  - id: P05
+    name: Git and diff sections with width budget
+    depends_on: [P04]
+    phase_base: null
+    scope:
+      - src/sections/git.tsx
+      - src/sections/diff.tsx
+      - src/derive/columns.ts
+      - src/tui.tsx
+      - tests/columns.test.ts
+    acceptance:
+      - The git section shows one header row with branch, changed-file count and add and delete totals, and renders a single clean row when the tree is clean.
+      - The diff section lists at most maxDiffFiles files with per-file add and delete counts, a status marker per file and an overflow row reporting the hidden count.
+      - src/derive/columns.ts computes the file column width from an available column count, and tests cover 24, 40, 60 and 120 columns, asserting that numeric columns survive while the path column shrinks first.
+      - Every rendered row respects the available width as measured by the truncation helper, and the narrow-width tests assert no row exceeds that width.
+      - Both sections are independently toggleable through options.git and options.diff, default on, and are skipped entirely when disabled.
+      - src/tui.tsx appends the two new handlers to sidebar.content in a documented order with the subagent section first, keeping all unregister functions.
+      - The smoke harness reports four section ids, proving every section registers together with no load error.
+    checks:
+      - id: typecheck
+        command: npx tsc --noEmit -p tsconfig.json
+        cwd: /Users/kshitij/git/opencode-sidebar
+        timeout_s: 180
+        required: true
+      - id: unit
+        command: node --test tests/
+        cwd: /Users/kshitij/git/opencode-sidebar
+        timeout_s: 300
+        required: true
+      - id: smoke-all-sections
+        command: EXPECT_SECTIONS=subagents,footer,git,diff bash scripts/smoke.sh
+        cwd: /Users/kshitij/git/opencode-sidebar
+        timeout_s: 600
+        required: true
+    status: pending
+  - id: P06
+    name: Live integration, isolation and performance guard
+    depends_on: [P05]
+    phase_base: null
+    scope:
+      - src/sections/safe.tsx
+      - src/tui.tsx
+      - scripts/live-config.sh
+      - tests/safe.test.ts
+      - tests/perf.test.ts
+      - docs/notes/verification.md
+    acceptance:
+      - Every section is registered through a safe wrapper that catches a throw from derivation or render and substitutes one error row, so one failing section cannot take down the sidebar or its siblings.
+      - A test feeds a deriver that throws and asserts the wrapper returns an error row while the other sections still register.
+      - Plugin options are parsed once at setup by the P02 parseOptions function, with no second parser added in P06, and a test asserts the client call count does not grow with render count.
+      - A performance test derives 200 subagent rows and 500 diff files 50 times, takes the median, and fails above 5 ms per subagent derivation and 8 ms per diff derivation, naming the measured value in the failure message.
+      - scripts/live-config.sh is dry-run by default and prints the exact edit it would apply to ~/.config/opencode/cli.json, writing only when invoked with --apply, which is a manual step performed by the user after explicit approval.
+      - The script uses the cli.json shape recorded by the P01 spike and adds the plugin entry by absolute path while setting session.sidebar to auto, leaving other keys unchanged.
+      - The script supports --rollback and --rollback --dry-run, printing or applying removal of the plugin entry and the restore of session.sidebar to hide.
+      - docs/notes/verification.md records the commands run, their results, the measured sidebar width threshold, the approved live config diff and the rollback procedure.
+      - After the approved apply, one interactive run at a documented terminal size shows the three sections and the footer line in the sidebar, and the result is recorded in docs/notes/verification.md with the terminal size and the width threshold at which auto hides the sidebar.
+      - No check in this plan modifies a file outside the repo; the only out-of-repo write is the approval-gated manual apply.
+    checks:
+      - id: typecheck
+        command: npx tsc --noEmit -p tsconfig.json
+        cwd: /Users/kshitij/git/opencode-sidebar
+        timeout_s: 180
+        required: true
+      - id: unit
+        command: node --test tests/
+        cwd: /Users/kshitij/git/opencode-sidebar
+        timeout_s: 300
+        required: true
+      - id: smoke-all-sections
+        command: EXPECT_SECTIONS=subagents,footer,git,diff bash scripts/smoke.sh
+        cwd: /Users/kshitij/git/opencode-sidebar
+        timeout_s: 600
+        required: true
+      - id: live-apply-dry-run
+        command: bash scripts/live-config.sh --dry-run
+        cwd: /Users/kshitij/git/opencode-sidebar
+        timeout_s: 60
+        required: true
+      - id: live-rollback-dry-run
+        command: bash scripts/live-config.sh --rollback --dry-run
+        cwd: /Users/kshitij/git/opencode-sidebar
+        timeout_s: 60
+        required: false
+    status: pending
+final_checks:
+  - id: final-typecheck
+    command: npx tsc --noEmit -p tsconfig.json
+    cwd: /Users/kshitij/git/opencode-sidebar
+    timeout_s: 180
+    required: true
+  - id: final-tests
+    command: node --test tests/
+    cwd: /Users/kshitij/git/opencode-sidebar
+    timeout_s: 300
+    required: true
+  - id: final-smoke
+    command: EXPECT_SECTIONS=subagents,footer,git,diff bash scripts/smoke.sh
+    cwd: /Users/kshitij/git/opencode-sidebar
+    timeout_s: 600
+    required: true
+  - id: final-live-dry-run
+    command: bash scripts/live-config.sh --dry-run
+    cwd: /Users/kshitij/git/opencode-sidebar
+    timeout_s: 60
+    required: false
+final_status: pending
+---
+
+# OpenCode TUI sidebar: subagents, git and diff sections
+
+## Notes
+
+- **Dev vs live loading.** Every automated check sets `OPENCODE_CLI_CONFIG_CONTENT` to inline JSON with exactly one entry, `{"plugins": [absolute path to src/tui.tsx]}`, so no check reads or writes `~/.config`; P01 confirms the variable is honoured and that a `cli.json` `plugins` entry resolves an absolute path. Live use is the same entry in `~/.config/opencode/cli.json`, written only by the approval-gated P06 step.
+- **`session.sidebar` is currently `hide`.** `~/.config/opencode/cli.json` contains `"session": {"sidebar": "hide"}` and the allowed values are `auto` and `hide`. Anything appended to `sidebar.content` stays invisible until that value becomes `auto`. That edit is manual and approval-gated in P06; no check and no phase performs it automatically.
+- **`auto` is width-dependent.** At `auto` the sidebar appears only when the terminal is wide enough, so P06 verification notes must record the measured width threshold and the terminal size used for the manual check.
+- **Rollback.** Remove the plugin entry from `~/.config/opencode/cli.json` (or run `bash scripts/live-config.sh --rollback`) and set `session.sidebar` back to `hide`. Deleting the repo is also sufficient: nothing is installed globally and there is no build output.
+
+## Goal
+
+Ship `opencode-sidebar`, a TUI-only OpenCode plugin in this repo, that appends three independently toggleable sections to the `sidebar.content` slot plus a one-line summary to `sidebar.footer`: a subagent tree with status, agent and cost; a git line with branch, changed-file count and add and delete totals; and a per-file diff summary. The package has no build step, no runtime dependencies and no local SolidJS install, is loaded from `cli.json` by absolute path, and keeps derivation pure so it is unit-testable under `node --test`.
+
+## Scope
+
+- In scope: the plugin package (`package.json` with a `./tui` export, `tsconfig.json`, `src/`), pure derivation modules, data wiring over the plugin context and server client, thin TSX rendering, a pseudo-tty smoke harness driven by `OPENCODE_CLI_CONFIG_CONTENT`, unit tests on Node v26, and a dry-run live config script.
+- In scope: plugin `options` for section toggles and row limits, with defaults and clamps.
+- Out of scope: any bundler or build output, Bun, a local `solid-js` install, and runtime dependencies.
+- Out of scope: writing `~/.config/opencode/cli.json` automatically or changing it without explicit user approval.
+
+## Non-goals
+
+- The OpenCode Desktop GUI panel and any attempt to inject into the Desktop left sidebar, documented as infeasible in the research.
+- Driving or spawning subagents from the sidebar, editing git state, staging or committing.
+- A `ui.panel.open` drill-down view, keymap layers, or persistence through `storage`.
+- Polling the server per render.
+
+## Assumptions
+
+- The installed CLI is OpenCode v2.5.1 on `PATH` as `opencode` on macOS arm64, and the research spike still reflects its behaviour.
+- Node is v26.15.0, so `.ts` type stripping and `node --test` work without a transpiler and `node --test tests/` discovers the `*.test.ts` files.
+- `npm install` has network access in P01 to fetch `typescript` and `@opencode/plugin` at 2.5.1.
+- The host transforms `.tsx` at load and shares its `solid-js` instance, so no local install is needed; the spike showed this for `solid-js` and `@opencode/plugin/tui`, and P01 re-verifies it. `@opentui/solid` sharing and the available JSX intrinsics are recorded by P01 rather than assumed.
+- Proven in P01 rather than assumed here: the `cli.json` shape that loads a local plugin by absolute path, that the installed binary honours `OPENCODE_CLI_CONFIG_CONTENT`, that the `sidebar.content` render function runs in a headless pseudo-tty, and which JSX intrinsics are available for layout.
+- A terminal wide enough for `session.sidebar: auto` exists for the P06 manual check.
+
+## Decisions
+
+- **Pure derivation separated from rendering.** `src/derive/*` maps plain objects to rows and `src/sections/*` only formats them into elements. That is the only way to get real coverage without a renderer, and it bounds render-time cost.
+- **No local `solid-js`.** The host shares its instance and a second copy would break reactivity. If P01 shows a resolution problem, the fallback lands as an amendment rather than a silent dependency.
+- **Ambient JSX and `solid-js` types instead of installed types.** `src/env.d.ts` declares `JSX.IntrinsicElements` and a minimal `solid-js` module shim. Verified 2026-12-11: with only `typescript` and `@opencode/plugin` installed, `tsc` passes on a TSX slot component. Cost: JSX attributes are loosely typed; gain: one Solid instance and no bundled dependencies. Upgrade path: add `@opentui/solid` and `solid-js` as devDependencies and restore `jsxImportSource` if the looseness hides a real bug.
+- **Working-copy diff by default.** `options.diffSource` defaults to `"working"` (`client.vcs.status`), which is what a diff summary means outside a review; `"session"` switches to the turn diff. The research recommended working copy first.
+- **One small append per section instead of one large append.** Independent toggles then mean "do not register", and a broken section can be skipped at registration time.
+- **Network data is throttle-gated and event-driven.** `client.vcs.status` and `client.session.diff` are fetched on events plus a bounded fallback interval, never per render, and concurrent refreshes coalesce.
+- **`@opencode/plugin` stays a devDependency for types only.** The runtime import is satisfied by the host.
+- **The smoke harness retries inside the script.** The runner sees one command with a 600 second timeout, and flakiness is absorbed by 3 in-script attempts with marker polling.
+- **Live config is a script with a dry run**, so the diff is reviewable and the apply is a deliberate, approved action.
+
+## Risks
+
+- The sidebar band may be narrow or non-scrolling and clip rows. Mitigation: bounded rows, a width budget in P05, truncation tests at 24 columns.
+- A headless harness may never render the sidebar, so "content renders" cannot be proven from pixels. Mitigation: P01 establishes what is observable and the plan falls back to registration-plus-marker evidence recorded in `docs/notes/plugin-loading.md`.
+- Subagent status can lag until an event arrives. Mitigation: seed from `family` plus `status` and refresh on `session.execution.*`.
+- A throwing render or effect could break the sidebar. Mitigation: the P06 safe wrapper plus tests.
+- Plugin API churn between CLI versions. Mitigation: dev types pinned at 2.5.1 and a smoke run after every upgrade.
+- `OPENCODE_CLI_CONFIG_CONTENT` may not be the supported hook. Mitigation: P01 proves it, and P06 stops instead of writing the real config if it does not.
+
+## Research
+
+- `docs/research/opencode-sidebar-feasibility.md` holds the documented slot list and data surface (re-checked empirically in P01), the server endpoints, the empirical spike and the constraints this plan encodes.
+
+## Review log
+
+- 2026-12-11, author, draft. No verdict yet.
+- 2026-12-11, reviewer, block. Blocking: P01 typecheck criterion contradictory with no local `solid-js`; npm peer auto-install; unproven loading mechanism and circular render proof. Major: type-stripping syntax, negative control without a command, unfixed perf budget, diff source inverted against research, two option parsers, `@opentui` overclaim, escalation gap for non-`cli.json` shapes.
+- 2026-12-11, coordinator, resolved. Re-ran the checks: npm 11 installs no peer package, so a typecheck with zero local `solid-js`/`@opentui` is achievable using `src/env.d.ts` shims (verified passing); `node --test tests/` discovers `.test.ts` on Node v26 (verified); per-phase checks now cover the negative control (`scripts/smoke.selftest.sh`), a numeric perf ceiling, a manual render proof in P06, `erasableSyntaxOnly`, a single options parser, `cli.json`-expressible loading with escalation, and working-copy diff as the default. Remaining reviewer minors are folded in or accepted as notes.
+
+## Phase log
+
+### P01
+
+- Not started.
+
+### P02
+
+- Not started.
+
+### P03
+
+- Not started.
+
+### P04
+
+- Not started.
+
+### P05
+
+- Not started.
+
+### P06
+
+- Not started.
+
+## Outcome
+
+- Not shipped. Pending execution and a `final_status` of verified.

@@ -19,12 +19,17 @@
 #   * The TUI is started under a pseudo-tty (`script -q /dev/null`) with a wide
 #     `stty cols 200 rows 50` and `session.sidebar = "auto"`, then terminated
 #     inside a fixed window.
-#   * The plugin writes .smoke/marker.json from `setup` and again on its first
-#     render. The harness polls for it, validates it with node, and fails when
-#     the marker is missing, malformed, or the TUI printed a plugin-load error.
-#   * A run only passes when the marker reports `render: true`. Registration
-#     without a render is treated as a harness failure (exit 3), not silently
-#     downgraded; the fallback decision belongs to the coordinator.
+#   * The plugin writes the marker only when OPENCODE_SIDEBAR_MARKER is set (this
+#     harness always sets it): at registration, again on its first render with
+#     the effective band width and the per-section rendered row counts, and once
+#     on teardown with `disposed: true`. The harness polls for it, validates it
+#     with node, and fails when the marker is missing, malformed, or the TUI
+#     printed a plugin-load error.
+#   * A run only passes when the marker reports `render: true` AND every expected
+#     section reports `rendered[id] >= 1`, so slot registration alone cannot
+#     pass. The footer always renders one row, so a non-empty footer string
+#     counts as 1. Registration without a render is a harness failure (exit 3),
+#     not silently downgraded; the fallback decision belongs to the coordinator.
 #
 # Only the repo-local .smoke/ working directory is written. The TUI started here
 # is the only process ever signalled: its pid and that process tree. Shared or
@@ -151,6 +156,28 @@ if (expectSections) {
 if (typeof marker.render !== "boolean") fail("render-not-boolean")
 if (!Number.isInteger(marker.renders) || marker.renders < 0) fail("renders-not-counter")
 
+// `render: true` must mean rows were actually drawn, not just registered.
+// Each expected section reports the row count it rendered; the footer's single
+// non-empty line counts as 1.
+if (marker.render === true) {
+  const rendered = marker.rendered
+  if (!rendered || typeof rendered !== "object" || Array.isArray(rendered)) {
+    fail(`rendered-missing got=${JSON.stringify(rendered)}`)
+  }
+  const ids = expectSections
+    ? expectSections.split(",").filter(Boolean)
+    : marker.sections
+  for (const id of ids) {
+    const count = rendered[id]
+    if (!Number.isInteger(count) || count < 1) {
+      fail(`rendered-empty section=${id} got=${JSON.stringify(count)}`)
+    }
+  }
+  if (!Number.isInteger(marker.width) || marker.width < 1) {
+    fail(`width-not-reported got=${JSON.stringify(marker.width)}`)
+  }
+}
+
 console.log(
   [
     `id=${marker.id}`,
@@ -160,6 +187,10 @@ console.log(
     `sections=${marker.sections.join(",")}`,
     `render=${marker.render}`,
     `renders=${marker.renders}`,
+    `width=${marker.width}`,
+    `rendered=${marker.sections
+      .map((id) => `${id}:${marker.rendered?.[id] ?? 0}`)
+      .join(",")}`,
   ].join(" "),
 )
 NODE

@@ -26,6 +26,7 @@ export type DiffSectionProps = {
   readonly store: SidebarData
   /** `options.maxDiffFiles`: the row cap this section will ever render. */
   readonly maxRows: number
+  /** Effective sidebar band width, already clamped by `bandWidth`. */
   readonly width: () => number
 }
 
@@ -34,6 +35,13 @@ const MUTED = "#8b8b8b"
 
 /** Unicode minus, matching the footer and the git section. */
 const MINUS = "−"
+
+/** Whole, non-negative count; malformed values count as zero. */
+function limitOf(value: unknown): number {
+  return typeof value === "number" && Number.isFinite(value)
+    ? Math.max(0, Math.floor(value))
+    : 0
+}
 
 /** One-character status marker, fixed-width so paths stay aligned. */
 function marker(status: DiffRow["status"]): string {
@@ -54,6 +62,26 @@ function rowText(row: DiffRow, columns: number): string {
   )
 }
 
+/**
+ * Rendered row count for the marker: header, the visible file rows, an error or
+ * empty placeholder, and the overflow row. Derived from the same conditions the
+ * component uses.
+ */
+export function diffLineCount(
+  state: SidebarState,
+  maxRows: number,
+): number {
+  const section = state.diff
+  const visible = section.rows.slice(0, limitOf(maxRows))
+  const total = section.rows.length + section.hiddenCount
+  const hidden = section.hiddenCount + section.rows.length - visible.length
+  let lines = 1 + visible.length
+  if (state.errors.diff !== undefined) lines += 1
+  else if (total === 0) lines += 1
+  if (hidden > 0) lines += 1
+  return lines
+}
+
 export function DiffSection(props: DiffSectionProps) {
   const [state, setState] = createSignal<SidebarState>(props.store.getState())
 
@@ -67,15 +95,9 @@ export function DiffSection(props: DiffSectionProps) {
     void store.refresh()
   })
 
-  const columns = () => {
-    const value = props.width()
-    return Number.isFinite(value) ? Math.max(0, Math.floor(value)) : 0
-  }
+  const columns = () => limitOf(props.width())
 
-  const limit = () => {
-    const value = props.maxRows
-    return Number.isFinite(value) ? Math.max(0, Math.floor(value)) : 0
-  }
+  const limit = () => limitOf(props.maxRows)
 
   const visible = () => state().diff.rows.slice(0, limit())
 

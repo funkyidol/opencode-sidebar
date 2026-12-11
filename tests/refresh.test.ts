@@ -5,6 +5,7 @@ import {
   CLIENT_TIMEOUT_MS,
   FALLBACK_INTERVAL_MS,
   THROTTLE_WINDOW_MS,
+  createSessionStores,
   createSidebarData,
 } from "../src/data/index.ts"
 import { parseOptions, type SidebarOptions } from "../src/derive/options.ts"
@@ -540,7 +541,7 @@ describe("error isolation", () => {
     data.dispose()
   })
 
-  test("a throwing event source becomes an empty section plus an error", async () => {
+  test("a throwing event source keeps the last good rows and flags the error", async () => {
     const h = harness()
     const data = build(h)
     const before = data.getState()
@@ -553,7 +554,7 @@ describe("error isolation", () => {
 
     const state = data.getState()
     assert.notEqual(state, before)
-    assert.deepEqual(state.subagents.rows, [])
+    assert.deepEqual(state.subagents.rows, before.subagents.rows)
     assert.equal(typeof state.errors.subagents, "string")
     assert.deepEqual(state.git, before.git)
     assert.deepEqual(state.diff, before.diff)
@@ -737,5 +738,45 @@ describe("subscriptions and disposal", () => {
     await data.refresh()
     assert.equal(data.getState().git.branch, "–")
     data.dispose()
+  })
+})
+
+describe("session stores", () => {
+  test("switching the routed session disposes the previous store", async () => {
+    const h = harness()
+    const stores = createSessionStores(h.deps, parseOptions(undefined))
+
+    const first = stores.storeFor("ses_a")
+    assert.ok(first)
+    assert.equal(h.listenerCount(), 3)
+
+    const second = stores.storeFor("ses_b")
+    assert.ok(second)
+    assert.notEqual(first, second)
+    // The abandoned route stops listening; only the live store's three remain.
+    assert.equal(h.listenerCount(), 3)
+    assert.equal(stores.storeFor("ses_b"), second, "storeFor is idempotent per session")
+
+    stores.dispose()
+    assert.equal(h.listenerCount(), 0)
+  })
+
+  test("a store is never created after teardown", () => {
+    const h = harness()
+    const stores = createSessionStores(h.deps, parseOptions(undefined))
+    stores.dispose()
+
+    assert.equal(stores.storeFor("ses_a"), undefined)
+    assert.equal(h.listenerCount(), 0)
+  })
+
+  test("the store map stays bounded as sessions churn", () => {
+    const h = harness()
+    const stores = createSessionStores(h.deps, parseOptions(undefined))
+    for (let index = 0; index < 30; index += 1) stores.storeFor(`ses_${index}`)
+
+    assert.ok(stores.size() <= 8, `size=${stores.size()}`)
+    assert.ok(h.listenerCount() <= 3, `listeners=${h.listenerCount()}`)
+    stores.dispose()
   })
 })

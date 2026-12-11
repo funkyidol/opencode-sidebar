@@ -123,3 +123,51 @@ describe("buildFooter", () => {
     assert.equal(buildFooter(malformed, { width }), "– · clean")
   })
 })
+
+describe("footer toggle combinations", () => {
+  const git = { branch: "main", changed: 3, additions: 12, deletions: 4, clean: false }
+  const diff = {
+    rows: [{ file: "a.ts", additions: 7, deletions: 1, status: "modified" as const }],
+    hiddenCount: 0,
+    additions: 7,
+    deletions: 1,
+  }
+  const clean = { branch: "main", changed: 0, additions: 0, deletions: 0, clean: true }
+
+  test("git and diff on: git counts win", () => {
+    const line = buildFooter({ git }, { width: 40, git: true, diff: true })
+    assert.ok(line.includes("3"), line)
+    assert.ok(line.includes("+12"), line)
+  })
+
+  test("git off, diff on: counts come from the diff, never a clean verdict", () => {
+    const line = buildFooter({ git: clean, diff }, { width: 40, git: false, diff: true })
+    assert.equal(line.includes("clean"), false, line)
+    assert.ok(line.includes("+7"), line)
+    assert.ok(line.includes("−1"), line)
+  })
+
+  test("git on, diff off: unchanged behaviour", () => {
+    const line = buildFooter({ git }, { width: 40, git: true, diff: false })
+    assert.ok(line.includes("+12"), line)
+    assert.ok(line.includes("−4"), line)
+  })
+
+  test("git off, diff off: only what is known, no clean claim and no counts", () => {
+    const line = buildFooter({ git: clean, diff }, { width: 40, git: false, diff: false })
+    assert.equal(line.includes("clean"), false, line)
+    assert.equal(line.includes("+0"), false, line)
+    assert.equal(line.includes("−0"), false, line)
+    assert.equal(line, "–")
+  })
+
+  test("an error marker survives every combination", () => {
+    for (const [on, off] of [[true, true], [true, false], [false, true], [false, false]] as const) {
+      const line = buildFooter(
+        { git, diff, errors: { diff: "timeout" } },
+        { width: 40, git: on, diff: off },
+      )
+      assert.ok(line.includes("!"), `git=${on} diff=${off} ${line}`)
+    }
+  })
+})

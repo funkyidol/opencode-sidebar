@@ -241,8 +241,12 @@ export function createSidebarData(
    * Recompute subagent rows from the injected session surface. Synchronous by
    * design: the host's `data.session` store already holds family, status and
    * cost, so no client call is needed to refresh this section.
+   *
+   * A failure returns no section and an error message, never an empty section:
+   * the caller keeps the last good rows, exactly as git and diff do, so one bad
+   * read cannot blank a populated tree.
    */
-  function computeSubagents(): { section: SubagentSection; error?: string } {
+  function computeSubagents(): { section?: SubagentSection; error?: string } {
     if (!options.subagents) {
       family = new Set()
       return { section: EMPTY_SUBAGENTS }
@@ -257,14 +261,15 @@ export function createSidebarData(
         ),
       }
     } catch (error) {
-      family = new Set()
-      return { section: EMPTY_SUBAGENTS, error: describeError(error) }
+      // The previous family is kept: clearing it would silently ignore later
+      // events for sessions that are still in the tree.
+      return { error: describeError(error) }
     }
   }
 
   const seeded = computeSubagents()
   let state: SidebarState = snapshot({
-    subagents: seeded.section,
+    subagents: seeded.section ?? EMPTY_SUBAGENTS,
     git: emptyGit(),
     diff: emptyDiff(),
     errors: seeded.error === undefined ? {} : { subagents: seeded.error },
@@ -366,8 +371,7 @@ export function createSidebarData(
 
     commit(
       snapshot({
-        subagents:
-          recomputed.error === undefined ? recomputed.section : EMPTY_SUBAGENTS,
+        subagents: recomputed.section ?? state.subagents,
         git,
         diff,
         errors,
@@ -398,7 +402,7 @@ export function createSidebarData(
 
     commit(
       snapshot({
-        subagents: recomputed.section,
+        subagents: recomputed.section ?? state.subagents,
         git: state.git,
         diff: state.diff,
         errors,
@@ -421,7 +425,7 @@ export function createSidebarData(
       // synchronously here — there is nothing to coalesce.
       commit(
         snapshot({
-          subagents: EMPTY_SUBAGENTS,
+          subagents: state.subagents,
           git: state.git,
           diff: state.diff,
           errors: { ...state.errors, subagents: describeError(error) },
@@ -498,6 +502,98 @@ export function createSidebarData(
   }
 
   return { getState, subscribe, refresh, dispose }
+}
+
+/** Hard bound on live per-session stores; the oldest is disposed first. */
+export const MAX_SESSION_STORES = 8
+
+export type SessionStores = {
+  /**
+   * Store for the routed session, or `undefined` when the plugin has been torn
+   * down or the id is unusable. Never resurrects a store after teardown.
+   */
+  storeFor(sessionID: string): SidebarData | undefined
+  /** Dispose every live store; idempotent and safe to call twice. */
+  dispose(): void
+  /** Live store count, for tests and the teardown assertion. */
+  size(): number
+}
+
+/**
+ * Bounded, route-aware store map for `src/tui.tsx`.
+ *
+ * Each store holds three host listeners and a self-rearming fallback timer, so
+ * keeping one per session seen would leak listeners and keep fetching for
+ * sessions the user left. Two rules keep the map honest:
+ *
+ *  - a render for a different `sessionID` disposes the previously routed store,
+ *    so a session switch leaves exactly one live store;
+ *  - the map is capped at `MAX_SESSION_STORES` with LRU eviction as a backstop,
+ *    and `dispose()` sets a `tornDown` flag *before* teardown, so a late render
+ *    during teardown cannot create an undisposed store.
+ */
+export function createSessionStores(
+  deps: Omit<SidebarDeps, "sessionID">,
+  options: SidebarOptions,
+): SessionStores {
+  // Insertion order is recency order: every hit re-inserts the entry.
+  const stores = new Map<string, SidebarData>()
+  let routed: string | undefined
+  let tornDown = false
+
+  function drop(sessionID: string): void {
+    const store = stores.get(sessionID)
+    if (store === undefined) return
+    stores.delete(sessionID)
+    try {
+      store.dispose()
+    } catch {
+      // A hostile store must not make eviction or teardown throw.
+    }
+  }
+
+  function storeFor(sessionID: string): SidebarData | undefined {
+    if (tornDown) return undefined
+    if (typeof sessionID !== "string" || sessionID.length === 0) return undefined
+
+    // The slot input can change while the plugin lives; the previous route's
+    // store is disposed instead of polling for a session the user left.
+    if (routed !== sessionID) {
+      if (routed !== undefined) drop(routed)
+      routed = sessionID
+    }
+
+    const existing = stores.get(sessionID)
+    if (existing !== undefined) {
+      stores.delete(sessionID)
+      stores.set(sessionID, existing)
+      return existing
+    }
+
+    while (stores.size >= MAX_SESSION_STORES) {
+      const oldest = stores.keys().next()
+      if (oldest.done === true) break
+      drop(oldest.value)
+    }
+
+    const store = createSidebarData({ ...deps, sessionID }, options)
+    stores.set(sessionID, store)
+    return store
+  }
+
+  function dispose(): void {
+    // Set before teardown: a render that races this call gets `undefined`.
+    tornDown = true
+    routed = undefined
+    for (const sessionID of [...stores.keys()]) drop(sessionID)
+    stores.clear()
+  }
+
+  function size(): number {
+    return stores.size
+  }
+
+  return { storeFor, dispose, size }
 }
 
 export { CLIENT_TIMEOUT_MS, FALLBACK_INTERVAL_MS, THROTTLE_WINDOW_MS }

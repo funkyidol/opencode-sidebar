@@ -13,7 +13,21 @@ budget:
   max_phases: 8
   max_repair_attempts: 2
   max_review_rounds: 2
-amendments: []
+amendments:
+  - phase: P06
+    paths:
+      - src/sections/subagents.tsx
+      - src/sections/git.tsx
+      - src/sections/diff.tsx
+      - src/sections/footer.tsx
+      - src/derive/columns.ts
+      - src/derive/footer.ts
+      - src/data/index.ts
+      - scripts/smoke.sh
+      - tests/columns.test.ts
+      - tests/footer.test.ts
+      - tests/refresh.test.ts
+    reason: P04/P05 render review defects (band width, store eviction, teardown race, marker honesty, subagent column budget) plus the marker instrumentation that makes the smoke test meaningful.
 phases:
   - id: P01
     name: Package skeleton and load spike
@@ -204,9 +218,9 @@ phases:
   - id: P06
     name: Live integration, isolation and performance guard
     depends_on: [P05]
-    phase_base: null
+    phase_base: 9f019471e9ba8eaba2f7342e647aef616ab76b66
     scope:
-      - src/sections/safe.tsx
+      - src/sections/safe.ts
       - src/tui.tsx
       - scripts/live-config.sh
       - tests/safe.test.ts
@@ -249,7 +263,7 @@ phases:
         cwd: /Users/kshitij/git/opencode-sidebar
         timeout_s: 60
         required: false
-    status: pending
+    status: verified
 final_checks:
   - id: final-typecheck
     command: npx tsc --noEmit -p tsconfig.json
@@ -341,6 +355,8 @@ Ship `opencode-sidebar`, a TUI-only OpenCode plugin in this repo, that appends t
 - 2026-12-11, coordinator, resolved. Re-ran the checks: npm 11 installs no peer package (verified), `node --test tests/` discovers `.test.ts` on Node v26 (verified), `src/env.d.ts` shims typecheck with zero peers (verified). Per-phase checks now cover the negative control (`scripts/smoke.selftest.sh`), a numeric perf ceiling, a manual render proof in P06, `erasableSyntaxOnly`, a single options parser, `cli.json`-expressible loading with escalation, and working-copy diff as the default. Remaining reviewer minors are folded in or accepted as notes.
 - 2026-12-11, reviewer, P02, approve-with-changes. Blocking none. Major: `displayWidth` counted code points, not terminal columns, while P05's width assertion depends on it; cycle members could be emitted before their parent and the cycle test could not detect it. Minor: unguarded ids collapsed rows, git `changed` disagreed with the diff row set, non-finite `max` meant three different things, status vocabulary undocumented, plan phase log stale. All fixed and re-verified except the documentation-only items.
 - 2026-12-11, measurement, P01/P02: evidence and review both read the runner logs, not worker summaries.
+- 2026-12-11, reviewer, P04/P05, changes requested. Blocking: rows budgeted against the terminal width instead of the sidebar band; the store map grew per session with listeners and a 15s timer that were never disposed; teardown could be followed by a render that recreated an undisposed store. Major: marker written into the project on live runs and inside the render path; footer claimed "clean" with git disabled; subagent rows bypassed the width budget; a failed section looked clean instead of stale. Also: the smoke test passed if every section rendered an empty string.
+- 2026-12-11, coordinator, resolved in P06 (amended scope). Band width, bounded store registry with a teardown guard, marker instrumentation asserting per-section rendered rows plus width, subagent column routing, footer source gating, last-good rows on subagent failure, and column edge cases. Perf and isolation landed in P06 proper. Re-verified at 177 tests and a smoke pass that now fails on empty sections.
 
 ## Phase log
 
@@ -373,7 +389,10 @@ Ship `opencode-sidebar`, a TUI-only OpenCode plugin in this repo, that appends t
 
 ### P06
 
-- Not started.
+- 2026-12-11: verified, 5/5 checks (typecheck, 177 unit tests, smoke with all four sections, live-config dry-run, rollback dry-run).
+- Rework from the P04/P05 render review (amended scope): rows budget against the sidebar band (`bandWidth`, 16..44) instead of the terminal; the per-session store map is bounded and disposes the abandoned route, with a `tornDown` guard so a late render cannot resurrect an undisposed store; the marker is written only under `OPENCODE_SIDEBAR_MARKER` and now records per-section rendered row counts plus the effective width, which `scripts/smoke.sh` validates — four sections that draw nothing now fail the smoke test; subagent rows go through the column budget so status and cost survive at depth 3 in 24 columns; the footer no longer claims clean when git is disabled; subagent failures keep the last good rows.
+- New in this phase: `src/sections/safe.ts` isolation wrapper wired into the shell (one bad section becomes one error row), `tests/perf.test.ts` (200 rows / 500 files, median over 50 runs, ceilings 5 ms and 8 ms against measured 0.055 ms and 0.078 ms), and `scripts/live-config.sh` (dry-run by default, `--apply`, `--rollback`, previous state recorded in `.smoke/live-config-state.json`).
+- Not done, deliberately: the live apply and the interactive look. The dry-run diff is recorded in `docs/notes/verification.md`; the apply needs a human step, and the sidebar's `auto` width threshold is only measurable interactively.
 
 ## Outcome
 

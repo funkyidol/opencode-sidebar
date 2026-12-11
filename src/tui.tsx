@@ -1,8 +1,8 @@
 /**
  * OpenCode sidebar plugin.
  *
- * The real shell: one data store per routed session, a single ordered
- * registration table, and four contributions — `subagents`, `git` and `diff` on
+ * The real shell: a bounded per-session store map, a single ordered registration
+ * table, and four contributions — `subagents`, `git` and `diff` on
  * `sidebar.content`, plus `footer` on `sidebar.footer`.
  *
  * Registration table (`SECTIONS`):
@@ -10,18 +10,25 @@
  *    (`subagents,footer,git,diff`)
  *  - `enabled` is the only toggle rule (one field per section)
  *  - one append per section, one kept unregister function per append
+ *  - `rows` reports the section's rendered row count for the marker
  *
- * Data: `createSidebarData` is built lazily per `sessionID`, because the slot
- * input can change while the plugin lives. Every store is disposed on teardown.
- * `ctx.data.on` is cast because the host's `on` is generic over event types,
- * narrower than the injected `SidebarDeps["on"]` contract.
+ * Width: `context.renderer.width` is the whole terminal, not the sidebar band.
+ * Rows are budgeted against `bandWidth(rendererWidth)` (see
+ * `derive/columns.ts`), and that effective width is written to the marker so a
+ * live run can be compared against the manual check.
  *
- * The marker file (default `.smoke/marker.json`, overridable through
- * `OPENCODE_SIDEBAR_MARKER`) is written at registration time with the section
- * ids in registration order, so a headless run proves coverage without relying
- * on a render. Render invocations only bump a counter; the marker is rewritten
- * on the first render (and sparsely after) so the harness can observe
- * `render: true`.
+ * Data: stores are created lazily per routed `sessionID` and are bounded — the
+ * previous route's store is disposed when the route changes, the map is capped,
+ * and teardown sets a flag before disposing so a late render cannot resurrect an
+ * undisposed store. `ctx.data.on` is cast because the host's `on` is generic
+ * over event types, narrower than the injected `SidebarDeps["on"]` contract.
+ *
+ * Marker: written only when `OPENCODE_SIDEBAR_MARKER` is set. A live run with
+ * the variable unset therefore does no filesystem I/O and never writes into the
+ * project. When it is set, the marker is written at registration with the
+ * section ids, again on the first render (and sparsely after) with the effective
+ * width and the per-section rendered row counts, and once more on teardown with
+ * `disposed: true`.
  */
 
 import { mkdirSync, writeFileSync } from "node:fs"
@@ -30,25 +37,37 @@ import { dirname, resolve } from "node:path"
 import { Plugin } from "@opencode/plugin/tui"
 
 import {
-  createSidebarData,
+  createSessionStores,
   type SidebarData,
   type SidebarDeps,
+  type SidebarState,
 } from "./data/index.ts"
+import { bandWidth } from "./derive/columns.ts"
 import { parseOptions, type SidebarOptions } from "./derive/options.ts"
-import { DiffSection } from "./sections/diff.tsx"
-import { FooterSection } from "./sections/footer.tsx"
-import { GitSection } from "./sections/git.tsx"
-import { SubagentsSection } from "./sections/subagents.tsx"
+import { diffLineCount, DiffSection } from "./sections/diff.tsx"
+import { footerLineCount, FooterSection } from "./sections/footer.tsx"
+import { gitLineCount, GitSection } from "./sections/git.tsx"
+import { SubagentsSection, subagentLineCount } from "./sections/subagents.tsx"
+import { ERROR_MUTED, errorLine, safeRender } from "./sections/safe.ts"
 
 /** Stable plugin id; the live config and the smoke harness rely on it. */
 const PLUGIN_ID = "opencode-sidebar"
 
-/** Width used when the renderer does not report a usable one. */
+/** Terminal width used when the renderer does not report a usable one. */
 const DEFAULT_WIDTH = 80
 
-const MARKER_PATH = resolve(
-  process.env.OPENCODE_SIDEBAR_MARKER ?? ".smoke/marker.json",
-)
+/**
+ * Marker path, defined only when the harness sets `OPENCODE_SIDEBAR_MARKER`.
+ * A live TUI run leaves it unset, so it never writes into the project and never
+ * does synchronous filesystem work from the render loop.
+ */
+const MARKER_PATH =
+  typeof process.env.OPENCODE_SIDEBAR_MARKER === "string" &&
+  process.env.OPENCODE_SIDEBAR_MARKER.length > 0
+    ? resolve(process.env.OPENCODE_SIDEBAR_MARKER)
+    : undefined
+
+type SectionID = "subagents" | "footer" | "git" | "diff"
 
 type Marker = {
   id: string
@@ -59,6 +78,11 @@ type Marker = {
   render: boolean
   renders: number
   pid: number
+  /** Effective sidebar band width the rows are budgeted against. */
+  width: number
+  /** Row counts actually rendered per section. */
+  rendered: Record<SectionID, number>
+  disposed?: boolean
 }
 
 /** Everything a section render needs; the shell owns store and width access. */
@@ -70,11 +94,13 @@ type SectionContext = {
 
 type SectionSpec = {
   /** Short id recorded in the marker and compared by `EXPECT_SECTIONS`. */
-  readonly id: string
+  readonly id: SectionID
   /** Slot to append to. Exactly one claim per section. */
   readonly slot: "sidebar.content" | "sidebar.footer"
-  /** The single toggle rule. P05 reuses it for git and diff. */
+  /** The single toggle rule. */
   readonly enabled: (options: SidebarOptions) => boolean
+  /** Rendered row count, from the same conditions the section draws. */
+  readonly rows: (state: SidebarState, options: SidebarOptions) => number
   readonly render: (context: SectionContext) => unknown
 }
 
@@ -82,15 +108,16 @@ type SectionSpec = {
  * Registration order is the marker order: `subagents`, `footer`, `git`, `diff`.
  *
  * The footer is always registered (it summarises whichever sections are on),
- * and it sits before the git and diff sections added in P05, so the combined
- * expectation stays `subagents,footer,git,diff`. Content order is therefore
- * subagents, git, diff, with the footer completing the sidebar band.
+ * and it sits before the git and diff sections, so the combined expectation
+ * stays `subagents,footer,git,diff`. Content order is therefore subagents, git,
+ * diff, with the footer completing the sidebar band.
  */
 const SECTIONS: readonly SectionSpec[] = [
   {
     id: "subagents",
     slot: "sidebar.content",
     enabled: (options) => options.subagents,
+    rows: (state, options) => subagentLineCount(state, options.maxSubagents),
     render: ({ store, options, width }) => (
       <SubagentsSection
         store={store}
@@ -103,20 +130,28 @@ const SECTIONS: readonly SectionSpec[] = [
     id: "footer",
     slot: "sidebar.footer",
     enabled: () => true,
-    render: ({ store, width }) => (
-      <FooterSection store={store} width={width} />
+    rows: () => footerLineCount(),
+    render: ({ store, options, width }) => (
+      <FooterSection
+        store={store}
+        width={width}
+        git={options.git}
+        diff={options.diff}
+      />
     ),
   },
   {
     id: "git",
     slot: "sidebar.content",
     enabled: (options) => options.git,
+    rows: (state) => gitLineCount(state),
     render: ({ store, width }) => <GitSection store={store} width={width} />,
   },
   {
     id: "diff",
     slot: "sidebar.content",
     enabled: (options) => options.diff,
+    rows: (state, options) => diffLineCount(state, options.maxDiffFiles),
     render: ({ store, options, width }) => (
       <DiffSection
         store={store}
@@ -132,26 +167,6 @@ export default Plugin.define({
   setup(context) {
     // Parsed once, at setup; sections never re-parse.
     const options = parseOptions(context.options)
-
-    const marker: Marker = {
-      id: PLUGIN_ID,
-      loaded: true,
-      slot: typeof context.ui.slot,
-      slots: [],
-      sections: [],
-      render: false,
-      renders: 0,
-      pid: process.pid,
-    }
-
-    const writeMarker = () => {
-      try {
-        mkdirSync(dirname(MARKER_PATH), { recursive: true })
-        writeFileSync(MARKER_PATH, `${JSON.stringify(marker, null, 2)}\n`)
-      } catch {
-        // A marker write failure must never take down the sidebar.
-      }
-    }
 
     /**
      * Terminal width, read defensively: `CliRenderer.width` is the host's
@@ -170,14 +185,45 @@ export default Plugin.define({
       return DEFAULT_WIDTH
     }
 
+    // The effective width every section budgets against: the sidebar band, not
+    // the whole terminal.
+    const width = () => bandWidth(rendererWidth())
+
+    const marker: Marker = {
+      id: PLUGIN_ID,
+      loaded: true,
+      slot: typeof context.ui.slot,
+      slots: [],
+      sections: [],
+      render: false,
+      renders: 0,
+      pid: process.pid,
+      width: width(),
+      rendered: { subagents: 0, git: 0, diff: 0, footer: 0 },
+    }
+
+    const writeMarker = () => {
+      // No env var, no file: a live run must not write into the project.
+      if (MARKER_PATH === undefined) return
+      try {
+        mkdirSync(dirname(MARKER_PATH), { recursive: true })
+        writeFileSync(MARKER_PATH, `${JSON.stringify(marker, null, 2)}\n`)
+      } catch {
+        // A marker write failure must never take down the sidebar.
+      }
+    }
+
     /**
-     * The only render-time side effect: bump the counter, and rewrite the marker
-     * on the first render so the smoke harness can observe `render: true`.
-     * Later writes are sparse, so a hot slot cannot become a write storm.
+     * Record one render: bump the counter, record the section's rendered row
+     * count and the effective width, and rewrite the marker on the first render
+     * so the smoke harness can observe `render: true`. Later writes are sparse,
+     * so a hot slot cannot become a write storm.
      */
-    const noteRender = () => {
+    const noteRender = (sectionID: SectionID, lineCount: number) => {
       marker.renders += 1
       marker.render = true
+      marker.width = width()
+      marker.rendered[sectionID] = lineCount
       if (marker.renders === 1 || marker.renders % 50 === 0) writeMarker()
     }
 
@@ -190,26 +236,30 @@ export default Plugin.define({
       location: context.location ?? context.data.location.default(),
     }
 
-    const stores = new Map<string, SidebarData>()
-    const storeFor = (sessionID: string): SidebarData => {
-      const existing = stores.get(sessionID)
-      if (existing) return existing
-      const store = createSidebarData({ ...deps, sessionID }, options)
-      stores.set(sessionID, store)
-      return store
-    }
+    // Bounded and route-aware: see `createSessionStores`.
+    const stores = createSessionStores(deps, options)
 
     const unregister: Array<() => void> = []
 
     for (const spec of SECTIONS) {
       if (!spec.enabled(options)) continue
       const render = (input: { sessionID: string }) => {
-        noteRender()
-        return spec.render({
-          store: storeFor(input.sessionID),
-          options,
-          width: rendererWidth,
-        })
+        const store = stores.storeFor(input.sessionID)
+        // After teardown there is no store to render into; returning nothing is
+        // the only honest answer, and it never creates an undisposed store.
+        if (store === undefined) return null
+        // One bad section becomes one error row; its siblings keep drawing.
+        return safeRender(
+          () => {
+            noteRender(spec.id, spec.rows(store.getState(), options))
+            return spec.render({ store, options, width })
+          },
+          (error) => (
+            <text fg={ERROR_MUTED}>{errorLine(spec.id, error, width())}</text>
+          ),
+          spec.id,
+          width(),
+        )
       }
       // Literal paths, so each claim matches one SlotClaim variant; the toggle
       // rule above stays the single place a section is skipped.
@@ -229,6 +279,9 @@ export default Plugin.define({
     writeMarker()
 
     return () => {
+      // The store registry sets its own torn-down flag before disposing, so a
+      // render that races teardown cannot resurrect a store.
+      stores.dispose()
       for (const off of unregister.splice(0)) {
         try {
           off()
@@ -236,15 +289,12 @@ export default Plugin.define({
           // Teardown must be best-effort.
         }
       }
-      for (const store of stores.values()) {
-        try {
-          store.dispose()
-        } catch {
-          // A hostile store must not make teardown throw.
-        }
+      // Only with the env var set: a passing marker is not rewritten in a live
+      // run, and `disposed` is recorded for the harness.
+      if (MARKER_PATH !== undefined) {
+        marker.disposed = true
+        writeMarker()
       }
-      stores.clear()
-      writeMarker()
     }
   },
 })

@@ -1,7 +1,7 @@
 import assert from "node:assert/strict"
 import { describe, test } from "node:test"
 
-import { columnBudget, renderColumns } from "../src/derive/columns.ts"
+import { bandWidth, columnBudget, renderColumns, renderSubagentRow } from "../src/derive/columns.ts"
 import { displayWidth } from "../src/derive/text.ts"
 
 // The widths the sidebar has to survive: a narrow band, a typical split pane,
@@ -31,8 +31,8 @@ describe("columnBudget", () => {
     for (const columns of WIDTHS) {
       assert.equal(
         columnBudget(columns, NUMERIC_WIDTHS).total,
-        columns,
-        `width=${columns}`,
+        columns - 1,
+        `width=${columns} must keep the last column free`,
       )
     }
   })
@@ -56,7 +56,7 @@ describe("columnBudget", () => {
   })
 
   test("no numeric columns means all room goes to the path", () => {
-    assert.deepEqual(columnBudget(40, []), { path: 40, total: 40 })
+    assert.deepEqual(columnBudget(40, []), { path: 39, total: 39 })
     assert.deepEqual(columnBudget(0, []), { path: 0, total: 0 })
   })
 
@@ -68,7 +68,7 @@ describe("columnBudget", () => {
       total: 0,
     })
     const hostile = [Number.NaN, -1, 2.9] as unknown as readonly number[]
-    assert.deepEqual(columnBudget(10, hostile), { path: 5, total: 10 })
+    assert.deepEqual(columnBudget(10, hostile), { path: 4, total: 9 })
   })
 })
 
@@ -119,13 +119,14 @@ describe("renderColumns", () => {
 
   test("a prefix wider than the row is clipped to the row", () => {
     const line = renderColumns({ prefix: "status ", path: PATH, numerics: NUMERICS }, 3)
-    assert.equal(line, "st…")
+    assert.equal(line, "s…")
   })
 
   test("a path that fits is padded so the numerics stay right-aligned", () => {
     const line = row(40, "a.ts")
-    assert.equal(line, `M ${"a.ts".padEnd(31)} +12 −4`)
+    assert.equal(line, `M ${"a.ts".padEnd(30)} +12 −4`)
     assert.ok(displayWidth(line) <= 40)
+    assert.equal(displayWidth(line), 39, "the last column stays free")
   })
 
   test("rows without numerics show the truncated path only", () => {
@@ -149,5 +150,71 @@ describe("renderColumns", () => {
       numerics?: readonly string[]
     }
     assert.equal(renderColumns(hostile, 20), "")
+  })
+})
+
+describe("bandWidth", () => {
+  test("the terminal width is clamped to the sidebar band", () => {
+    assert.equal(bandWidth(200), 44, "a wide terminal does not widen the band")
+    assert.equal(bandWidth(80), 44, "the band caps at its documented maximum")
+    assert.equal(bandWidth(40), 36, "padding is removed before clamping")
+    assert.equal(bandWidth(24), 20)
+  })
+
+  test("an unusable width degrades to the documented minimum", () => {
+    assert.equal(bandWidth(0), 16)
+    assert.equal(bandWidth(12), 16)
+    assert.equal(bandWidth(Number.NaN), 16)
+    assert.equal(bandWidth(undefined), 16)
+    assert.equal(bandWidth(-40), 16)
+    assert.equal(bandWidth(Number.POSITIVE_INFINITY), 16)
+  })
+})
+
+describe("counts survive narrow rows", () => {
+  test("counts are kept whole even when the path is gone", () => {
+    for (let columns = 9; columns <= 16; columns += 1) {
+      const line = row(columns)
+      assert.ok(line.includes("+12"), `width=${columns} got=${JSON.stringify(line)}`)
+      assert.equal(line.includes("+12…"), false, `width=${columns} mangled the count`)
+      assert.ok(displayWidth(line) <= columns, `width=${columns}`)
+    }
+  })
+
+  test("below the width of the counts the row is a clean truncation", () => {
+    for (let columns = 0; columns < 9; columns += 1) {
+      const line = row(columns)
+      assert.ok(displayWidth(line) <= columns, `width=${columns} got=${JSON.stringify(line)}`)
+    }
+  })
+})
+
+describe("renderSubagentRow", () => {
+  const deep = {
+    id: "ses_1",
+    depth: 3,
+    title: "a very long subagent title that cannot fit",
+    agent: "build",
+    cost: "$0.05",
+    status: "run",
+  }
+
+  test("status and cost survive a deep row in a narrow band", () => {
+    const line = renderSubagentRow(deep, 24)
+    assert.ok(line.endsWith("$0.05 run"), JSON.stringify(line))
+    assert.ok(displayWidth(line) <= 24, JSON.stringify(line))
+  })
+
+  test("indentation is clamped so a deep tree cannot push the row off", () => {
+    const line = renderSubagentRow({ ...deep, depth: 40 }, 24)
+    assert.ok(displayWidth(line) <= 24, JSON.stringify(line))
+    assert.ok(line.includes("$0.05"), JSON.stringify(line))
+  })
+
+  test("a shallow row keeps the title and degrades cleanly on bad input", () => {
+    const line = renderSubagentRow({ depth: 0, title: "review", agent: "explore", cost: "$0.01", status: "idle" }, 40)
+    assert.ok(line.includes("review"), JSON.stringify(line))
+    assert.equal(renderSubagentRow(undefined, 24).trim(), "")
+    assert.equal(renderSubagentRow(deep, Number.NaN), "")
   })
 })

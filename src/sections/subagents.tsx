@@ -1,10 +1,15 @@
 /**
  * Subagent section: the `sidebar.content` contribution.
  *
- * Pure formatting lives in `derive/subagents.ts`; this component only subscribes
- * to the injected store and lays rows out as text elements. It renders at most
- * `maxRows` rows, then one overflow line, and never shows an empty tree as if it
- * were healthy: a recorded error becomes its own muted line.
+ * Pure formatting lives in `derive/subagents.ts` and `derive/columns.ts`; this
+ * component only subscribes to the injected store and lays rows out as text
+ * elements. It renders at most `maxRows` rows, then one overflow line, and never
+ * shows an empty tree as if it were healthy: a recorded error becomes its own
+ * muted line.
+ *
+ * Rows go through `renderSubagentRow`, so cost and status are protected numeric
+ * cells and the title is the only cell that shrinks. `props.width` is the
+ * sidebar band width already computed by `bandWidth`, never the terminal width.
  *
  * Subscription shape is deliberately the same as the footer's: seed a signal
  * from `getState()`, subscribe in one effect, dispose with `onCleanup`, and call
@@ -15,35 +20,59 @@
 import { createEffect, createSignal, onCleanup } from "solid-js"
 
 import type { SidebarData, SidebarState } from "../data/index.ts"
-import type { SubagentRow } from "../derive/subagents.ts"
-import { displayWidth, truncate } from "../derive/text.ts"
+import { renderSubagentRow } from "../derive/columns.ts"
+import { truncate } from "../derive/text.ts"
 
 export type SubagentsSectionProps = {
   readonly store: SidebarData
   readonly maxRows: number
+  /** Effective sidebar band width, already clamped by `bandWidth`. */
   readonly width: () => number
 }
 
 /** Muted foreground used for the header, placeholders and error lines. */
 const MUTED = "#8b8b8b"
 
-/** Two columns per depth level, so a tree reads as a tree without borders. */
-const INDENT = "  "
+/** Whole, non-negative row limit; malformed values render no rows. */
+function limitOf(value: unknown): number {
+  return typeof value === "number" && Number.isFinite(value)
+    ? Math.max(0, Math.floor(value))
+    : 0
+}
+
+function visibleRows(state: SidebarState, maxRows: number) {
+  return state.subagents.rows.slice(0, limitOf(maxRows))
+}
+
+function totalRows(state: SidebarState): number {
+  return state.subagents.rows.length + state.subagents.hiddenCount
+}
+
+function hiddenRows(state: SidebarState, maxRows: number): number {
+  return (
+    state.subagents.hiddenCount +
+    state.subagents.rows.length -
+    visibleRows(state, maxRows).length
+  )
+}
 
 /**
- * One row: depth indentation, then the title, then the fixed tail of agent,
- * cost and status. The title is truncated against the space the tail needs, so
- * the numeric/status columns survive a narrow band instead of being pushed off
- * the end by a long title.
+ * Rendered row count for the marker.
+ *
+ * Derived from the same helpers the component uses, so the count the smoke
+ * harness reads cannot drift from what is drawn: header, one error or empty
+ * placeholder, the visible rows, and the overflow line.
  */
-function rowText(row: SubagentRow, columns: number): string {
-  const depth = Number.isFinite(row.depth) && row.depth > 0 ? row.depth : 0
-  const indent = INDENT.repeat(depth)
-  const tail = `${row.agent}  ${row.cost}  ${row.status}`
-  const used = displayWidth(indent) + displayWidth(tail) + INDENT.length
-  const budget = columns - used
-  if (budget <= 0) return truncate(`${indent}${row.title}  ${tail}`, columns)
-  return truncate(`${indent}${truncate(row.title, budget)}  ${tail}`, columns)
+export function subagentLineCount(
+  state: SidebarState,
+  maxRows: number,
+): number {
+  let lines = 1
+  if (state.errors.subagents !== undefined) lines += 1
+  else if (totalRows(state) === 0) lines += 1
+  lines += visibleRows(state, maxRows).length
+  if (hiddenRows(state, maxRows) > 0) lines += 1
+  return lines
 }
 
 export function SubagentsSection(props: SubagentsSectionProps) {
@@ -60,27 +89,15 @@ export function SubagentsSection(props: SubagentsSectionProps) {
     void store.refresh()
   })
 
-  const columns = () => {
-    const value = props.width()
-    return Number.isFinite(value) ? Math.max(0, Math.floor(value)) : 0
-  }
+  const columns = () => limitOf(props.width())
 
-  const limit = () => {
-    const value = props.maxRows
-    return Number.isFinite(value) ? Math.max(0, Math.floor(value)) : 0
-  }
+  const limit = () => limitOf(props.maxRows)
 
-  const total = () => {
-    const section = state().subagents
-    return section.rows.length + section.hiddenCount
-  }
+  const total = () => totalRows(state())
 
-  const visible = () => state().subagents.rows.slice(0, limit())
+  const visible = () => visibleRows(state(), limit())
 
-  const hidden = () => {
-    const section = state().subagents
-    return section.hiddenCount + section.rows.length - visible().length
-  }
+  const hidden = () => hiddenRows(state(), limit())
 
   const error = () => state().errors.subagents
 
@@ -93,7 +110,7 @@ export function SubagentsSection(props: SubagentsSectionProps) {
         <text fg={MUTED}>{truncate(`! ${error()}`, columns())}</text>
       ) : null}
       {visible().map((row) => (
-        <text>{rowText(row, columns())}</text>
+        <text>{renderSubagentRow(row, columns())}</text>
       ))}
       {!error() && total() === 0 ? (
         <text fg={MUTED}>{truncate("no subagents", columns())}</text>

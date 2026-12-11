@@ -23,11 +23,30 @@ import { truncate } from "../derive/text.ts"
 
 export type GitSectionProps = {
   readonly store: SidebarData
+  /** Effective sidebar band width, already clamped by `bandWidth`. */
   readonly width: () => number
 }
 
 /** Muted foreground used for the header, the clean row and the error row. */
 const MUTED = "#8b8b8b"
+
+/** Whole, non-negative column count; malformed values yield an empty row. */
+function columnsOf(value: unknown): number {
+  return typeof value === "number" && Number.isFinite(value)
+    ? Math.max(0, Math.floor(value))
+    : 0
+}
+
+/**
+ * Rendered row count for the marker: header, then either the error row or the
+ * clean row. Derived from the same conditions the component uses.
+ */
+export function gitLineCount(state: SidebarState): number {
+  let lines = 1
+  if (state.errors.git !== undefined) lines += 1
+  else if (state.git.changed === 0) lines += 1
+  return lines
+}
 
 /** Unicode minus, matching the footer and the diff section. */
 const MINUS = "−"
@@ -48,10 +67,7 @@ export function GitSection(props: GitSectionProps) {
     void store.refresh()
   })
 
-  const columns = () => {
-    const value = props.width()
-    return Number.isFinite(value) ? Math.max(0, Math.floor(value)) : 0
-  }
+  const columns = () => columnsOf(props.width())
 
   const summary = () => state().git
   const error = () => state().errors.git

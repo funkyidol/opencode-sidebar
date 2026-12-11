@@ -7,12 +7,14 @@
  * the result is truncated to the requested width inside the function, so a
  * caller cannot accidentally emit a second row or overflow the band.
  *
- * Format (parts joined by " · "):
- *  - clean tree:    `main · clean`
- *  - dirty tree:    `main · 3 files +12 −4`
+ * Format (parts joined by " · "), derived from whichever sections are enabled:
+ *  - git on:        `main · clean` / `main · 3 files +12 −4`
+ *  - git off, diff on: `– · 3 files +12 −4` (branch unknown, counts from diff)
+ *  - git off, diff off: `–` (nothing about changes is known, so none is claimed)
  *  - any section error: a leading `! ` so the marker survives truncation
  */
 
+import type { DiffSummary } from "./diff.ts"
 import type { GitSummary } from "./git.ts"
 import { truncate } from "./text.ts"
 
@@ -34,11 +36,25 @@ const MINUS = "−"
  */
 export type FooterState = {
   readonly git: GitSummary
+  /** Present when the diff section is enabled; the fallback count source. */
+  readonly diff?: DiffSummary
   readonly errors?: {
     readonly subagents?: string
     readonly git?: string
     readonly diff?: string
   }
+}
+
+export type FooterOptions = {
+  readonly width: number
+  /**
+   * Whether the git section is enabled. Defaults to true, the P04 behaviour.
+   * When false the branch and counts come from the diff summary instead, so the
+   * footer cannot claim "clean" while the diff section lists changes.
+   */
+  readonly git?: boolean
+  /** Whether the diff section is enabled. Defaults to false. */
+  readonly diff?: boolean
 }
 
 /** Non-negative whole count; anything malformed counts as zero. */
@@ -71,30 +87,65 @@ function hasError(errors: FooterState["errors"]): boolean {
 /**
  * Build the one-line footer summary.
  *
- * `width` is measured in terminal columns by `truncate`; a non-finite or
+ * `opts.width` is measured in terminal columns by `truncate`; a non-finite or
  * non-positive width yields a shorter (possibly empty) line rather than an
  * unbounded one, and an unusable width falls back to `DEFAULT_WIDTH`.
+ *
+ * `opts.git` / `opts.diff` are the section toggles. The clean/dirty verdict and
+ * the file and add/delete totals are taken from git when it is enabled and from
+ * the diff summary otherwise; when neither is enabled the footer states only
+ * what it knows (the branch placeholder) and never a clean verdict.
  */
-export function buildFooter(state: FooterState, opts: { width: number }): string {
+export function buildFooter(
+  state: FooterState,
+  opts: FooterOptions,
+): string {
   let git: Partial<GitSummary> | undefined
+  let diff: Partial<DiffSummary> | undefined
   let errors: FooterState["errors"]
   try {
     git = state?.git
+    diff = state?.diff
     errors = state?.errors
   } catch {
     git = undefined
+    diff = undefined
     errors = undefined
   }
 
-  const changed = count(git?.changed)
-  const parts = [oneLine(git?.branch)]
-  if (changed === 0) {
-    parts.push("clean")
+  const gitEnabled = opts?.git !== false
+  const diffEnabled = opts?.diff === true
+
+  let changed: number
+  let additions: number
+  let deletions: number
+  let known: boolean
+  if (gitEnabled) {
+    changed = count(git?.changed)
+    additions = count(git?.additions)
+    deletions = count(git?.deletions)
+    known = true
+  } else if (diffEnabled) {
+    // Diff rows are already capped, so the hidden count is part of the total.
+    changed = count(diff?.rows?.length) + count(diff?.hiddenCount)
+    additions = count(diff?.additions)
+    deletions = count(diff?.deletions)
+    known = true
   } else {
-    const files = `${changed} ${changed === 1 ? "file" : "files"}`
-    parts.push(
-      `${files} +${count(git?.additions)} ${MINUS}${count(git?.deletions)}`,
-    )
+    changed = 0
+    additions = 0
+    deletions = 0
+    known = false
+  }
+
+  const parts = [gitEnabled ? oneLine(git?.branch) : PLACEHOLDER]
+  if (known) {
+    if (changed === 0) {
+      parts.push("clean")
+    } else {
+      const files = `${changed} ${changed === 1 ? "file" : "files"}`
+      parts.push(`${files} +${additions} ${MINUS}${deletions}`)
+    }
   }
 
   const line = `${hasError(errors) ? "! " : ""}${parts.join(SEPARATOR)}`
